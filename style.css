@@ -371,3 +371,90 @@ html:not([data-theme=dark]) .m.mine,html[data-theme=dark] .m.mine{background:lin
   #chat-avatar{flex:0 0 auto}
   #back{padding:4px 2px;flex:0 0 auto}
 }
+
+/* ===== v6: liquid glass, smooth motion, splash ===== */
+:root{--ease-out:cubic-bezier(.2,.85,.25,1);--spring:cubic-bezier(.18,.9,.26,1.04)}
+/* ambient liquid background: one fixed layer, transform only */
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;will-change:transform;
+  background:radial-gradient(38% 32% at 18% 22%,rgba(61,120,255,.30),transparent 70%),radial-gradient(34% 30% at 85% 70%,rgba(139,92,246,.22),transparent 70%),radial-gradient(30% 28% at 55% 95%,rgba(34,211,238,.16),transparent 70%);
+  animation:drift 26s ease-in-out infinite alternate}
+html:not([data-theme=dark]) body::before{opacity:.55}
+@keyframes drift{from{transform:translate3d(-3%,-2%,0) scale(1)}to{transform:translate3d(4%,3%,0) scale(1.08)}}
+/* glass: soft gradient + specular rim */
+:root{--glass:rgba(255,255,255,.52);--glass-line:rgba(255,255,255,.65)}
+html[data-theme=dark]{--glass:rgba(24,34,60,.46);--glass-line:rgba(255,255,255,.12)}
+.search-pill,.chip-f,#bbar,#send-form,#rec-bar,.cbtn,.send-btn,.hbtn,#chat-head,.scard,#modal-card,.qr{
+  background-image:linear-gradient(135deg,rgba(255,255,255,.20),rgba(255,255,255,.03) 55%,rgba(255,255,255,.10));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(255,255,255,.06),0 8px 26px rgba(8,14,34,.22);
+  -webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6)}
+html:not([data-theme=dark]) .search-pill,html:not([data-theme=dark]) .chip-f,html:not([data-theme=dark]) #bbar,html:not([data-theme=dark]) #send-form,html:not([data-theme=dark]) .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 8px 24px rgba(40,70,140,.12)}
+/* big static containers: no blur (this was a main source of jank while switching tabs) */
+#side{-webkit-backdrop-filter:none;backdrop-filter:none}
+/* tab/pane motion: transform only, never fades to blank */
+.pane-in{animation:paneIn6 .22s var(--ease-out)}
+@keyframes paneIn6{from{transform:translate3d(0,10px,0)}to{transform:none}}
+.pane-in #chat-list>li,.pane-in .scard,.pane-in #friend-list>li{animation:rowIn .28s var(--ease-out) both}
+.pane-in #chat-list>li:nth-child(2),.pane-in .scard:nth-child(2),.pane-in #friend-list>li:nth-child(2){animation-delay:.03s}
+.pane-in #chat-list>li:nth-child(3),.pane-in .scard:nth-child(3),.pane-in #friend-list>li:nth-child(3){animation-delay:.06s}
+.pane-in #chat-list>li:nth-child(4),.pane-in .scard:nth-child(4),.pane-in #friend-list>li:nth-child(4){animation-delay:.09s}
+.pane-in #chat-list>li:nth-child(n+5),.pane-in .scard:nth-child(n+5),.pane-in #friend-list>li:nth-child(n+5){animation-delay:.12s}
+@keyframes rowIn{from{transform:translate3d(0,14px,0);opacity:.2}to{transform:none;opacity:1}}
+#chat-list>li,#friend-list>li,.scard{will-change:auto}
+@keyframes chatIn6{from{transform:translate3d(-9%,0,0);opacity:.4}to{transform:none;opacity:1}}
+@keyframes chatOut6{to{transform:translate3d(-9%,0,0);opacity:.2}}
+@media(max-width:700px){
+  #app.in-chat #main{animation:chatIn6 .3s var(--ease-out)}
+  #app.in-chat.chat-exit #main{animation:chatOut6 .2s ease-in forwards}
+}
+@keyframes msgIn6{from{transform:translate3d(0,10px,0) scale(.96);opacity:0}to{transform:none;opacity:1}}
+.m{animation:msgIn6 .26s var(--ease-out)}
+.restoring .m,.m.landed{animation:none}
+.m.landed{animation:landFade .16s ease-out}
+@keyframes landFade{from{opacity:.5}to{opacity:1}}
+/* chat open: header and composer settle in */
+#main.chat-flip #chat-head,#app.in-chat #chat-head{animation:headIn .32s var(--ease-out)}
+#app.in-chat #send-form{animation:composerIn .36s var(--ease-out) .04s both}
+@keyframes headIn{from{transform:translate3d(0,-10px,0);opacity:.3}to{transform:none;opacity:1}}
+@keyframes composerIn{from{transform:translate3d(0,16px,0);opacity:0}to{transform:none;opacity:1}}
+/* loading skeleton (replaces the blank screen while a chat loads) */
+.skelwrap{display:flex;flex-direction:column;gap:10px;padding:6px 0}
+.sk{display:block;height:44px;border-radius:22px;background:linear-gradient(100deg,rgba(130,150,190,.14) 30%,rgba(190,210,255,.32) 50%,rgba(130,150,190,.14) 70%);background-size:220% 100%;animation:shimmer 1.3s linear infinite}
+.sk.l{align-self:flex-start;border-bottom-left-radius:8px}.sk.r{align-self:flex-end;border-bottom-right-radius:8px}
+@keyframes shimmer{from{background-position:120% 0}to{background-position:-120% 0}}
+/* send flight */
+.ghostmsg{position:fixed;z-index:70;padding:8px 13px;border-radius:22px;border-bottom-left-radius:8px;color:#fff;font-size:15px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;pointer-events:none;
+  background:linear-gradient(135deg,#4c8dff,#2b53c5);box-shadow:0 10px 26px rgba(43,83,197,.4);will-change:transform;transition:opacity .2s ease}
+.ghostmsg.gone{opacity:0}
+/* clean svg icons */
+.vplay{display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:0;transition:transform .15s ease,background .2s}
+.vplay svg{width:16px;height:16px;margin-inline-start:2px}.vplay.on svg{margin:0}
+.vplay:active{transform:scale(.9)}
+.vbars i{transition:opacity .2s}
+.m .tick{display:inline-flex;vertical-align:-2px}.m .tick svg{width:15px;height:12px}
+.m .tick.seen{color:#7fe0ff}
+button .ico svg,.x svg{width:16px;height:16px}
+#reply-cancel svg,#search-close svg,.x svg{width:16px;height:16px;display:block}
+.x{display:inline-flex;align-items:center;justify-content:center}
+/* settings cards: clearer headings */
+.scard h3{font-size:13px;letter-spacing:.2px;color:var(--brand);text-transform:none;margin-bottom:8px}
+/* splash */
+#splash{position:fixed;inset:0;z-index:999;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(60% 40% at 50% 38%,rgba(61,120,255,.35),transparent 70%),linear-gradient(160deg,#16213f,#080d1d 60%,#03050c);transition:opacity .5s ease,transform .5s var(--ease-out)}
+#splash.out{opacity:0;transform:scale(1.04);pointer-events:none}
+.sp-stack{position:relative;width:240px;height:300px;display:flex;flex-direction:column;align-items:center}
+.sp-icon{width:112px;height:112px;border-radius:28px;box-shadow:0 18px 50px rgba(43,83,197,.55),inset 0 1px 0 rgba(255,255,255,.4);margin-top:44px;opacity:0;transform:translate3d(0,140px,0) scale(.6);animation:spRise .8s var(--spring) .15s forwards}
+@keyframes spRise{60%{opacity:1}to{opacity:1;transform:none}}
+.sp-type{position:absolute;top:196px;display:flex;gap:7px;padding:14px 20px;border-radius:26px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);opacity:0;animation:spType 1.0s ease .95s forwards}
+.sp-type i{width:8px;height:8px;border-radius:50%;background:#cfe0ff;animation:tb 0.9s infinite}
+.sp-type i:nth-child(2){animation-delay:.14s}.sp-type i:nth-child(3){animation-delay:.28s}
+@keyframes spType{0%{opacity:0;transform:translate3d(0,10px,0)}15%,80%{opacity:1;transform:none}100%{opacity:0;transform:translate3d(0,-6px,0) scale(.9)}}
+.sp-bubble{position:absolute;top:190px;display:flex;align-items:center;gap:8px;padding:11px 22px;border-radius:26px;border-bottom-left-radius:8px;background:linear-gradient(135deg,#4c8dff,#2b53c5);color:#fff;font-weight:800;font-size:26px;letter-spacing:3px;opacity:0;box-shadow:0 12px 30px rgba(43,83,197,.5);direction:ltr;animation:spSend .62s var(--spring) 1.85s forwards}
+.sp-bubble svg{width:19px;height:15px;opacity:.85}
+@keyframes spSend{0%{opacity:0;transform:translate3d(0,22px,0) scale(.7)}60%{opacity:1}100%{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}body::before{animation:none}}
+.ghostmsg .gt{display:block;font-size:11px;color:#cdd9f8;margin-top:3px;text-align:left}
+.ghostmsg{display:block}
+.srow>button{flex:0 1 auto;max-width:58%;white-space:normal;line-height:1.35}
+.srow .grow{min-width:0}
+html,body{overflow-x:hidden}
+#app{overflow-x:clip}
