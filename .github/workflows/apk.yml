@@ -41,6 +41,7 @@ jobs:
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' "$M"
           grep -c RECORD_AUDIO "$M"
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
           cd ..
           R=app/android/app/src/main/res
           rm -f $R/drawable-v24/ic_launcher_foreground.xml $R/drawable/ic_launcher_background.xml
