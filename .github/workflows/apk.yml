@@ -24,14 +24,15 @@ jobs:
           npm init -y
           npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           mkdir www
-          echo '<!doctype html><html><body>loading</body></html>' > www/index.html
+          cp ../index.html ../app.js ../media.js ../stickers.js ../deco.js ../config.js ../style.css ../manifest.webmanifest www/
+          cp ../1-icon-512.png ../2-icon-192.png ../3-apple-touch-icon.png ../4-favicon-64.png www/
+          ls www
           cat > capacitor.config.json <<'JSON'
           {
             "appId": "com.ahmedchat.app",
             "appName": "Chat.ra",
             "webDir": "www",
             "server": {
-              "url": "https://sfxxkevo-art.github.io/ahmed-chat/",
               "androidScheme": "https",
               "cleartext": false
             }
@@ -66,4 +67,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/android/app/build/outputs/apk/debug/app-debug.apk chat-ra.apk
-          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Debug-signed APK. Loads the live site and asks for microphone permission."
+          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Debug-signed APK. Bundles the web app inside (does not need the website). Asks for microphone permission."
