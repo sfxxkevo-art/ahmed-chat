@@ -81,15 +81,29 @@
           <small id="sticker-msg" class="err"></small>
         </div>
       </div>
+      <div id="rec-bar" class="hidden">
+        <button id="rec-cancel" class="ghost" type="button" title="إلغاء">🗑</button>
+        <span class="rec-dot"></span><b id="rec-time">0:00</b>
+        <span class="grow"></span>
+        <button id="rec-stop" class="primary" type="button">إيقاف</button>
+      </div>
+      <div id="voice-prev" class="hidden">
+        <button id="vp-cancel" class="ghost" type="button" title="إلغاء">🗑</button>
+        <audio id="vp-audio" controls></audio>
+        <button id="vp-send" class="primary" type="button">إرسال</button>
+      </div>
       <form id="send-form">
         <button id="sticker-btn" class="ghost" type="button" title="ملصقات">☺</button>
+        <label id="attach-btn" class="ghost filebtn" title="صورة">📎<input id="img-file" type="file" accept="image/*" hidden></label>
         <input id="msg-input" placeholder="اكتب رسالة" autocomplete="off">
-        <button class="primary" type="submit">إرسال</button>
+        <button id="mic-btn" class="ghost" type="button" title="رسالة صوتية">🎤</button>
+        <button id="send-btn" class="primary" type="submit">إرسال</button>
       </form>
     </div>
   </main>
 </div>
 
+<div id="lightbox" class="hidden"><img alt=""></div>
 <div id="modal" class="screen hidden"><div class="card" id="modal-card"></div></div>
 <script type="module" src="app.js"></script>
 </body>
