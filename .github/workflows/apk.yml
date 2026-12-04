@@ -25,7 +25,7 @@ jobs:
         run: |
           mkdir app && cd app
           npm init -y
-          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/local-notifications@6 @capacitor/push-notifications@6
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/local-notifications@6 @capacitor/push-notifications@6
           mkdir www
           cp ../index.html ../app.js ../media.js ../stickers.js ../deco.js ../config.js ../style.css ../manifest.webmanifest www/
           cp ../1-icon-512.png ../2-icon-192.png ../3-apple-touch-icon.png ../4-favicon-64.png www/
@@ -71,7 +71,76 @@ jobs:
           echo "apply plugin: 'com.google.gms.google-services'" >> android/app/build.gradle
           tail -2 android/app/build.gradle
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#' "$M"
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" /><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><uses-permission android:name="android.permission.WAKE_LOCK" />#' "$M"
+          sed -i 's#</application>#<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="chatra_msgs" /></application>#' "$M"
+          grep -c default_notification_channel_id "$M"
+          P=android/app/src/main/java/com/ahmedchat/app
+          ls $P
+          cat > $P/BatteryPlugin.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.PowerManager;
+          import android.provider.Settings;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          @CapacitorPlugin(name = "Battery")
+          public class BatteryPlugin extends Plugin {
+              @PluginMethod
+              public void status(PluginCall call) {
+                  boolean ign = true;
+                  if (Build.VERSION.SDK_INT >= 23) {
+                      PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                      ign = pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+                  }
+                  JSObject r = new JSObject();
+                  r.put("ignoring", ign);
+                  call.resolve(r);
+              }
+              @PluginMethod
+              public void request(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                      i.setData(Uri.parse("package:" + getContext().getPackageName()));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject(String.valueOf(e.getMessage()));
+                  }
+              }
+              @PluginMethod
+              public void appSettings(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                      i.setData(Uri.parse("package:" + getContext().getPackageName()));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject(String.valueOf(e.getMessage()));
+                  }
+              }
+          }
+          JAVA
+          cat > $P/MainActivity.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(BatteryPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
+          ls $P
           grep -c RECORD_AUDIO "$M"
           grep -c POST_NOTIFICATIONS "$M"
           sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
@@ -101,4 +170,4 @@ jobs:
           cp app/android/app/build/outputs/apk/release/app-release.apk chat-ra.apk
           gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Release APK signed with the persistent Chat.ra key (same signature every build, versionCode ${{ github.run_number }}). Bundles the web app inside (does not need the website). Asks for microphone permission when recording and notification permission on first alert; plus real FCM push notifications that arrive even when the app is fully killed (Firebase project chatra-862e1). Installs as an update over any APK signed with this key - no uninstall needed."
 
-# build 12: motion polish
+# build 13: keyboard perf, video, back button, background permission
