@@ -92,7 +92,7 @@ $("auth-form").onsubmit = async (e) => {
   const password = $("f-pass").value;
   const err = $("auth-err");
   err.textContent = "";
-  if (!/^[a-z0-9_]{3,20}$/.test(username)) { err.textContent = "اسم المستخدم: ٣ لـ ٢٠ حرف إنجليزي أو أرقام أو _"; return; }
+  if (!/^[a-z0-9_]{3,20}$/.test(username)) { err.textContent = "اسم المستخدم: من ٣ إلى ٢٠ حرفًا إنجليزيًا أو أرقامًا أو _"; return; }
   if (password.length < 6) { err.textContent = "كلمة السر قصيرة (٦ أحرف على الأقل)"; return; }
   $("auth-submit").disabled = true;
   try {
@@ -102,8 +102,8 @@ $("auth-form").onsubmit = async (e) => {
       if (!invite) { err.textContent = "التسجيل بدعوة فقط. اكتب كود الدعوة."; return; }
       const chk = await sb.rpc("signup_check", { uname: username, code: invite });
       if (chk.error) throw chk.error;
-      if (chk.data === "bad_invite") { err.textContent = "كود الدعوة غلط أو منتهي"; return; }
-      if (chk.data === "taken") { err.textContent = "اسم المستخدم مأخوذ"; return; }
+      if (chk.data === "bad_invite") { err.textContent = "كود الدعوة غير صحيح أو منتهٍ"; return; }
+      if (chk.data === "taken") { err.textContent = "اسم المستخدم مستخدم مسبقًا"; return; }
       if (chk.data !== "ok") { err.textContent = "اسم المستخدم غير صالح"; return; }
       pendingRecovery = true;
       const { data, error } = await sb.auth.signUp({ email: username + DOMAIN, password, options: { data: { username, display_name, invite } } });
@@ -119,8 +119,8 @@ $("auth-form").onsubmit = async (e) => {
   } catch (ex) {
     const m = (ex.message || "").toLowerCase();
     pendingRecovery = false;
-    err.textContent = m.includes("already") || m.includes("database error") ? "اسم المستخدم مأخوذ" :
-      m.includes("invalid login") ? "اسم المستخدم أو كلمة السر غلط" : "صار خطأ: " + ex.message;
+    err.textContent = m.includes("already") || m.includes("database error") ? "اسم المستخدم مستخدم مسبقًا" :
+      m.includes("invalid login") ? "اسم المستخدم أو كلمة السر غير صحيحة" : "حدث خطأ: " + ex.message;
   } finally {
     $("auth-submit").disabled = false;
   }
@@ -143,7 +143,7 @@ function showAuth() {
 async function boot(user) {
   if (me && me.id === user.id) return;
   const { data, error } = await sb.from("profiles").select("*").eq("id", user.id).single();
-  if (error || !data) { await sb.auth.signOut(); showAuth(); $("auth-err").textContent = "انتهت الجلسة. سجّل دخول من جديد."; return; }
+  if (error || !data) { await sb.auth.signOut(); showAuth(); $("auth-err").textContent = "انتهت الجلسة. سجّل الدخول من جديد."; return; }
   me = data;
   profiles[me.id] = me;
   $("auth").classList.add("hidden");
@@ -211,12 +211,12 @@ function typingTick() { const n = Date.now(); if (n - lastTypingTick < 2500) ret
 // ---------- recovery code ----------
 async function showNewRecovery(first) {
   const { data, error } = await sb.rpc("new_recovery_code");
-  if (error || !data) { alert("ما قدرت أولّد كود الاسترجاع"); return; }
+  if (error || !data) { alert("تعذّر توليد كود الاسترجاع"); return; }
   const box = el("div", { className: "code-box", textContent: data });
   box.setAttribute("dir", "ltr");
-  const cp = el("button", { textContent: "نسخ الكود", onclick: async () => { try { await navigator.clipboard.writeText(data); cp.textContent = "اننسخ"; } catch {} } });
+  const cp = el("button", { textContent: "نسخ الكود", onclick: async () => { try { await navigator.clipboard.writeText(data); cp.textContent = "تم النسخ"; } catch {} } });
   openModal(el("h2", { className: "engrave", textContent: "كود استرجاع الحساب" }),
-    el("p", { className: "sub", textContent: (first ? "حسابك جاهز. " : "") + "احفظ هالكود بمكان آمن (صوّره أو اكتبه). بيطلع مرة وحدة بس، وإذا نسيت كلمة السر هو الطريقة الوحيدة لاسترجاع الحساب." + (first ? "" : " هذا الكود بيلغي أي كود قديم.") }),
+    el("p", { className: "sub", textContent: (first ? "حسابك جاهز. " : "") + "احفظ هذا الكود في مكان آمن (صوّره أو اكتبه). يظهر مرة واحدة فقط، وهو الطريقة الوحيدة لاسترجاع الحساب إذا نسيت كلمة السر." + (first ? "" : " هذا الكود يلغي أي كود قديم.") }),
     box, el("div", { className: "sheet" }, cp, el("button", { className: "primary", textContent: "حفظته", onclick: closeModal })));
 }
 $("forgot").onclick = () => {
@@ -230,18 +230,18 @@ $("forgot").onclick = () => {
     const uname = u.value.trim().toLowerCase().replace(/^@/, "");
     const { data, error } = await sb.rpc("reset_password", { uname, code: c.value, newpass: p.value });
     go.disabled = false;
-    if (error) { err.textContent = "صار خطأ، جرب بعدين"; return; }
-    if (data === "weak") { err.textContent = "كلمة السر لازم ٦ أحرف على الأقل"; return; }
+    if (error) { err.textContent = "حدث خطأ، حاول لاحقًا"; return; }
+    if (data === "weak") { err.textContent = "يجب ألا تقل كلمة السر عن ٦ أحرف"; return; }
     if (data === "locked") { err.textContent = "محاولات كثيرة غلط. انتظر ساعة وجرب."; return; }
-    if (typeof data !== "string" || !data.startsWith("ok:")) { err.textContent = "اسم المستخدم أو الكود غلط"; return; }
+    if (typeof data !== "string" || !data.startsWith("ok:")) { err.textContent = "اسم المستخدم أو الكود غير صحيح"; return; }
     const fresh = data.slice(3);
     const { error: e2 } = await sb.auth.signInWithPassword({ email: uname + DOMAIN, password: p.value });
     const box = el("div", { className: "code-box", textContent: fresh }); box.setAttribute("dir", "ltr");
-    openModal(el("h2", { className: "engrave", textContent: "انغيّرت كلمة السر" }),
-      el("p", { className: "sub", textContent: (e2 ? "سجّل دخول بكلمة السر الجديدة. " : "") + "هذا كود الاسترجاع الجديد، احفظه. الكود القديم ما عاد يشتغل." }),
+    openModal(el("h2", { className: "engrave", textContent: "تم تغيير كلمة السر" }),
+      el("p", { className: "sub", textContent: (e2 ? "سجّل الدخول بكلمة السر الجديدة. " : "") + "هذا كود الاسترجاع الجديد، احفظه. الكود القديم لم يعد يعمل." }),
       box, el("div", { className: "sheet" }, el("button", { className: "primary", textContent: "حفظته", onclick: closeModal })));
   };
-  openModal(el("h2", { className: "engrave", textContent: "استرجاع الحساب" }), el("p", { className: "sub", textContent: "اكتب اسمك وكود الاسترجاع اللي حصلت عليه وقت التسجيل." }), u, c, p, err,
+  openModal(el("h2", { className: "engrave", textContent: "استرجاع الحساب" }), el("p", { className: "sub", textContent: "اكتب اسمك وكود الاسترجاع الذي حصلت عليه عند التسجيل." }), u, c, p, err,
     el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), go));
 };
 
@@ -339,8 +339,8 @@ function addLocalNotifControls(card) {
     nb.textContent = on ? "الإشعارات مفعّلة" : "تفعيل الإشعارات";
     nb.disabled = on;
     nmsg.textContent = on
-      ? "مفعّلة. يوصلك تنبيه على الشاشة وشاشة القفل مع خيار رد مباشر من الإشعار، طالما التطبيق بالخلفية."
-      : "تنبيه عالشاشة وشاشة القفل مع رد مباشر من الإشعار، طالما التطبيق بالخلفية.";
+      ? "مفعّلة. يصلك تنبيه على الشاشة وشاشة القفل مع خيار الرد المباشر من الإشعار ما دام التطبيق في الخلفية."
+      : "تنبيه على الشاشة وشاشة القفل مع رد مباشر من الإشعار ما دام التطبيق في الخلفية.";
   };
   nb.onclick = async () => { await lnAllowed(); sync(); };
   card.append(el("div", { className: "srow" }, el("div", { className: "grow" }, el("b", { textContent: "التنبيهات" }), nmsg), nb));
@@ -403,8 +403,8 @@ function renderSettings() {
   // الوسائط: قفل/فتح التنزيل التلقائي + خيارات كل نوع
   const mediaCard = scard("الوسائط والتنزيل التلقائي");
   const master = swtch(settings.autodl, (v) => { settings.autodl = v; saveSettings(); renderSettings(); });
-  mediaCard.append(srow("تنزيل الوسائط تلقائيًا", settings.autodl ? "مفتوح — بتنزّل لحالها" : "مقفول — ما بتنزّل إلا لما تضغط عليها", master),
-    el("small", { className: "sub", textContent: "لما القفل مفتوح، اختار أي نوع ينزّل تلقائيًا:" }));
+  mediaCard.append(srow("تنزيل الوسائط تلقائيًا", settings.autodl ? "مفتوح — تُنزَّل تلقائيًا" : "مقفول — لا تُنزَّل إلا عند الضغط عليها", master),
+    el("small", { className: "sub", textContent: "عند فتح القفل، اختر الأنواع التي تُنزَّل تلقائيًا:" }));
   const mkType = (key, label) => mediaCard.append(srow(label, "", swtch(settings.autodl && settings.dl[key], (v) => { settings.dl[key] = v; saveSettings(); }, !settings.autodl)));
   mkType("image", "الصور");
   mkType("sticker", "الملصقات");
@@ -413,15 +413,15 @@ function renderSettings() {
 
   // الإشعارات
   const notif = scard("الإشعارات",
-    srow("صوت التنبيه داخل التطبيق", "رنة خفيفة لما توصل رسالة والتطبيق مفتوح", swtch(settings.sound, (v) => { settings.sound = v; saveSettings(); })));
+    srow("صوت التنبيه داخل التطبيق", "نغمة خفيفة عند وصول رسالة والتطبيق مفتوح", swtch(settings.sound, (v) => { settings.sound = v; saveSettings(); })));
   if (IN_APP && LN()) addLocalNotifControls(notif);
   else if (PUSH) addPushControls(notif);
-  else notif.append(el("small", { className: "sub", textContent: "إشعارات الخلفية (لما التطبيق مسكّر) مش مفعّلة هون بعد." }));
+  else notif.append(el("small", { className: "sub", textContent: "إشعارات الخلفية (عند إغلاق التطبيق) غير مفعّلة هنا بعد." }));
   pg.append(notif);
 
-  // الرسايل المحفوظة
-  pg.append(scard("الرسايل المحفوظة",
-    srow("المحفوظة بنجمة", "رسايل حفظتها من أي محادثة، بتوصلها من هون", el("button", { textContent: "فتح", onclick: showStarred }))));
+  // الرسائل المحفوظة
+  pg.append(scard("الرسائل المحفوظة",
+    srow("المحفوظة بنجمة", "رسائل حفظتها من أي محادثة، تصل إليها من هنا", el("button", { textContent: "فتح", onclick: showStarred }))));
 
   // الخصوصية
   const onlineT = swtch(me.show_online !== false, async (v) => {
@@ -430,24 +430,24 @@ function renderSettings() {
     me.show_online = v; if (profiles[me.id]) profiles[me.id].show_online = v;
   });
   pg.append(scard("الخصوصية",
-    srow("إظهار حالة الاتصال", "إذا طفيتها، أصحابك ما بيشوفوا «متصل الآن» ولا آخر ظهور", onlineT)));
+    srow("إظهار حالة الاتصال", "إذا أوقفتها فلن يرى أصدقاؤك «متصل الآن» ولا آخر ظهور", onlineT)));
 
   // التخزين والكاش
   const stMsg = el("small", { className: "sub", textContent: "" });
-  if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { if (e && e.usage != null) stMsg.textContent = `التطبيق مستخدم حوالي ${(e.usage / 1048576).toFixed(1)} ميجا على هالجهاز`; }).catch(() => {});
+  if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { if (e && e.usage != null) stMsg.textContent = `التطبيق مستخدم حوالي ${(e.usage / 1048576).toFixed(1)} ميغابايت على هذا الجهاز`; }).catch(() => {});
   const clr = el("button", { textContent: "مسح الكاش" });
   clr.onclick = async () => {
     urlCache.clear();
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } } catch {}
-    clr.textContent = "انمسح ✓"; setTimeout(() => (clr.textContent = "مسح الكاش"), 1500);
+    clr.textContent = "تم المسح ✓"; setTimeout(() => (clr.textContent = "مسح الكاش"), 1500);
   };
-  pg.append(scard("التخزين والكاش", srow("مسح ذاكرة التخزين المؤقت", "بيمسح الصور والملفات المحمّلة مؤقتًا — رسايلك ما بتروح", clr), stMsg));
+  pg.append(scard("التخزين والكاش", srow("مسح ذاكرة التخزين المؤقت", "يمسح الصور والملفات المحمّلة مؤقتًا — رسائلك لا تُحذف", clr), stMsg));
 
   // الأمان
-  pg.append(scard("الأمان", srow("كود الاسترجاع", "بتحتاجه إذا نسيت كلمة السر. ولّد كود جديد واحفظه.", el("button", { textContent: "كود جديد", onclick: () => showNewRecovery(false) }))));
+  pg.append(scard("الأمان", srow("كود الاسترجاع", "تحتاجه إذا نسيت كلمة السر. ولّد كودًا جديدًا واحفظه.", el("button", { textContent: "كود جديد", onclick: () => showNewRecovery(false) }))));
 
   // الأدمن
-  if (me.is_admin) pg.append(scard("الأدمن", srow("أكواد الدعوة", "ولّد وتابع أكواد تسجيل جديدة", el("button", { className: "primary", textContent: "فتح الأكواد", onclick: showInvites }))));
+  if (me.is_admin) pg.append(scard("الأدمن", srow("أكواد الدعوة", "ولّد أكواد تسجيل جديدة وتابعها", el("button", { className: "primary", textContent: "فتح الأكواد", onclick: showInvites }))));
 
   // خروج
   const lo = el("button", { className: "danger wide", textContent: "تسجيل الخروج" });
@@ -457,15 +457,15 @@ function renderSettings() {
 function addPushControls(card) {
   const nb = el("button", { textContent: "إشعارات الخلفية" });
   const nmsg = el("p", { className: "sub" });
-  if (!pushOK()) { nb.disabled = true; nmsg.textContent = IN_APP ? "إشعارات تطبيق الأندرويد تحتاج إعداد Firebase (مش مفعّلة بعد)." : "المتصفح هاد ما بيدعم الإشعارات. افتح الموقع بكروم (أندرويد) أو Safari بعد «إضافة للشاشة الرئيسية» (آيفون) وفعّلها من هناك."; }
-  else pushSub().then((s) => { nb.textContent = s && Notification.permission === "granted" ? "إيقاف إشعارات الخلفية على هالجهاز" : "تفعيل إشعارات الخلفية على هالجهاز"; nb.dataset.on = s && Notification.permission === "granted" ? "1" : ""; });
+  if (!pushOK()) { nb.disabled = true; nmsg.textContent = IN_APP ? "إشعارات تطبيق أندرويد تحتاج إلى إعداد Firebase (غير مفعّلة بعد)." : "هذا المتصفح لا يدعم الإشعارات. افتح الموقع في كروم (أندرويد) أو Safari بعد «إضافة إلى الشاشة الرئيسية» (آيفون) وفعّلها من هناك."; }
+  else pushSub().then((s) => { nb.textContent = s && Notification.permission === "granted" ? "إيقاف إشعارات الخلفية على هذا الجهاز" : "تفعيل إشعارات الخلفية على هذا الجهاز"; nb.dataset.on = s && Notification.permission === "granted" ? "1" : ""; });
   nb.onclick = async () => {
     nb.disabled = true;
-    if (nb.dataset.on) { await disablePush(); nb.dataset.on = ""; nb.textContent = "تفعيل إشعارات الخلفية على هالجهاز"; nmsg.textContent = "انوقفت"; }
+    if (nb.dataset.on) { await disablePush(); nb.dataset.on = ""; nb.textContent = "تفعيل إشعارات الخلفية على هذا الجهاز"; nmsg.textContent = "تم الإيقاف"; }
     else {
       const r = await enablePush();
-      if (r === "ok") { nb.dataset.on = "1"; nb.textContent = "إيقاف إشعارات الخلفية على هالجهاز"; nmsg.textContent = "اشتغلت. بتوصلك إشعارات لما التطبيق يكون مسكّر."; }
-      else nmsg.textContent = r === "denied" ? "انرفض الإذن. فعّله من إعدادات المتصفح." : "ما زبطت، جرب بعدين.";
+      if (r === "ok") { nb.dataset.on = "1"; nb.textContent = "إيقاف إشعارات الخلفية على هذا الجهاز"; nmsg.textContent = "تم التفعيل. ستصلك الإشعارات عند إغلاق التطبيق."; }
+      else nmsg.textContent = r === "denied" ? "تم رفض الإذن. فعّله من إعدادات المتصفح." : "لم تنجح العملية، حاول لاحقًا.";
     }
     nb.disabled = false;
   };
@@ -480,17 +480,17 @@ async function showInvites() {
     const row = el("li", {}, el("span", {}, el("b", { textContent: i.code }), el("small", { textContent: state + (i.note ? " · " + i.note : "") })));
     const acts = el("span", {});
     if (!i.revoked && i.uses < i.max_uses) {
-      acts.append(el("button", { textContent: IN_APP ? "نسخ الكود" : "رابط", onclick: async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = "اننسخ"; } catch { prompt("انسخ الرابط", link); } } }), " ",
+      acts.append(el("button", { textContent: IN_APP ? "نسخ الكود" : "رابط", onclick: async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = "تم النسخ"; } catch { prompt("انسخ الرابط", link); } } }), " ",
         el("button", { className: "danger", textContent: "إلغاء", onclick: async () => { await sb.rpc("revoke_invite", { icode: i.code }); showInvites(); } }));
     }
     row.append(acts); ul.append(row);
   });
-  if (!data || !data.length) ul.append(el("li", { textContent: "ما في أكواد" }));
+  if (!data || !data.length) ul.append(el("li", { textContent: "لا توجد أكواد" }));
   const n = el("input", { type: "number", min: 1, max: 100, value: 1, placeholder: "عدد الاستخدامات" });
-  const note = el("input", { placeholder: "ملاحظة (مثلاً: لمين الكود)", maxLength: 60 });
-  const add = el("button", { className: "primary", textContent: "ولّد كود جديد" });
+  const note = el("input", { placeholder: "ملاحظة (مثلاً: لمن الكود)", maxLength: 60 });
+  const add = el("button", { className: "primary", textContent: "ولّد كودًا جديدًا" });
   add.onclick = async () => { add.disabled = true; await sb.rpc("create_invite", { uses_allowed: Number(n.value) || 1, memo: note.value }); showInvites(); };
-  openModal(el("h2", { className: "engrave", textContent: "أكواد الدعوة" }), error ? el("p", { className: "err", textContent: "ما قدرت أحمّل الأكواد" }) : "", ul,
+  openModal(el("h2", { className: "engrave", textContent: "أكواد الدعوة" }), error ? el("p", { className: "err", textContent: "تعذّر تحميل الأكواد" }) : "", ul,
     el("small", { className: "sub", textContent: "عدد الاستخدامات" }), n, note, add, el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
 }
 // ---------- profile picture ----------
@@ -502,7 +502,7 @@ function pickAvatar() {
   inp.click();
 }
 function cropAvatar(file) {
-  if (file.size > 8 * 1024 * 1024) { alert("الصورة كبيرة كتير، جرّب صورة أصغر"); return; }
+  if (file.size > 8 * 1024 * 1024) { alert("الصورة كبيرة جدًا، جرّب صورة أصغر"); return; }
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
@@ -550,13 +550,13 @@ function cropAvatar(file) {
         URL.revokeObjectURL(url);
         refreshSettings(); renderConvs(); renderFriendList(); if (current) updateHeader(false);
         closeModal();
-      } catch (ex) { msg.textContent = "ما قدرت أرفع الصورة، جرّب مرة تانية"; save.disabled = false; }
+      } catch (ex) { msg.textContent = "تعذّر رفع الصورة، حاول مرة أخرى"; save.disabled = false; }
     };
     openModal(el("h2", { className: "engrave", textContent: "قصّ الصورة" }), stage,
-      el("small", { className: "sub", textContent: "اسحب الصورة وكبّرها أو صغّرها حتى تضبط" }), zoom, msg,
+      el("small", { className: "sub", textContent: "اسحب الصورة وكبّرها أو صغّرها حتى تضبطها" }), zoom, msg,
       el("div", { className: "sheet" }, save, el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } })));
   };
-  img.onerror = () => { URL.revokeObjectURL(url); alert("هالملف مو صورة صالحة"); };
+  img.onerror = () => { URL.revokeObjectURL(url); alert("هذا الملف ليس صورة صالحة"); };
   img.src = url;
 }
 
@@ -567,6 +567,7 @@ function cropAvatar(file) {
 
 // ---------- nav (bottom glass bar) ----------
 function nav(tab) {
+  if (tab === "calls") { toast("المكالمات قريبًا"); return; }
   ["chats", "friends", "settings"].forEach((t) => {
     const p = $("pane-" + t);
     const show = t === tab;
@@ -601,7 +602,7 @@ async function globalSearch() {
   if (q !== chatQuery) return;
   if (!data || !data.length) { ul.classList.add("hidden"); return; }
   await cacheProfiles(data.map((m) => m.sender_id).filter((id) => !profiles[id]));
-  ul.append(el("li", { className: "gs-head", textContent: "بالرسايل:" }));
+  ul.append(el("li", { className: "gs-head", textContent: "في الرسائل:" }));
   data.forEach((m) => {
     const c = convs.find((x) => x.id === m.conversation_id);
     const li = el("li", { className: "click" }, el("span", { className: "grow" },
@@ -672,12 +673,12 @@ async function sendRequest(uid) {
   if (error) {
     const { data: rev } = await sb.from("friendships").select("*").eq("requester", uid).eq("addressee", me.id).maybeSingle();
     if (rev) await sb.from("friendships").update({ status: "accepted" }).eq("id", rev.id);
-    else return "الطلب موجود من قبل";
+    else return "الطلب موجود مسبقًا";
     await loadFriends();
-    return "صرتوا أصحاب";
+    return "أصبحتما صديقين";
   }
   await loadFriends();
-  return "انرسل الطلب";
+  return "تم إرسال الطلب";
 }
 
 $("add-form").onsubmit = async (e) => {
@@ -686,8 +687,8 @@ $("add-form").onsubmit = async (e) => {
   const msg = $("add-msg"); msg.textContent = "";
   if (!u) return;
   const { data: p } = await sb.from("profiles").select("*").eq("username", u).maybeSingle();
-  if (!p) { msg.textContent = "ما لقيت مستخدم بهالاسم"; return; }
-  if (p.id === me.id) { msg.textContent = "هذا انت"; return; }
+  if (!p) { msg.textContent = "لا يوجد مستخدم بهذا الاسم"; return; }
+  if (p.id === me.id) { msg.textContent = "هذا أنت"; return; }
   profiles[p.id] = p;
   msg.textContent = await sendRequest(p.id);
   $("add-user").value = "";
@@ -709,7 +710,7 @@ async function showProfile(uid) {
     } else if (rel.status === "accepted") {
       actions.append(el("button", { className: "primary", textContent: "راسل", onclick: () => { closeModal(); openDirect(uid); } }));
     } else if (rel.addressee === me.id) {
-      actions.append(el("button", { className: "primary", textContent: "قبول طلب الصداقة", onclick: async () => { await sb.from("friendships").update({ status: "accepted" }).eq("id", rel.id); await loadFriends(); msg.textContent = "صرتوا أصحاب"; actions.replaceChildren(); } }));
+      actions.append(el("button", { className: "primary", textContent: "قبول طلب الصداقة", onclick: async () => { await sb.from("friendships").update({ status: "accepted" }).eq("id", rel.id); await loadFriends(); msg.textContent = "أصبحتما صديقين"; actions.replaceChildren(); } }));
     } else {
       actions.append(el("p", { className: "sub", textContent: "طلب الصداقة بانتظار القبول" }));
     }
@@ -869,12 +870,12 @@ function renderConvs() {
   });
   const emp = $("chats-empty");
   emp.classList.toggle("hidden", vis.length > 0);
-  emp.textContent = convs.length ? (chipFilter === "archived" ? "ما في محادثات مؤرشفة" : "ما في شي بهالفلتر") : "ما في محادثات. ضيف صاحب من «الأصحاب» وابدأ.";
+  emp.textContent = convs.length ? (chipFilter === "archived" ? "لا توجد محادثات مؤرشفة" : "لا شيء ضمن هذا التصنيف") : "لا توجد محادثات. أضف صديقًا من «الأشخاص» وابدأ.";
   updateTitleBadge();
 }
 async function openDirect(uid) {
   const { data, error } = await sb.rpc("start_direct", { other: uid });
-  if (error) { alert("ما قدرت أفتح المحادثة"); return; }
+  if (error) { alert("تعذّر فتح المحادثة"); return; }
   await loadConvs();
   nav("chats");
   openConv(data);
@@ -909,11 +910,13 @@ $("conv-menu").onclick = () => {
   mute.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_muted: !pr.muted }); await loadPrefs(); renderConvs(); };
   const arch = el("button", { textContent: pr.archived ? "إلغاء الأرشفة" : "أرشفة المحادثة" });
   arch.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_archived: !pr.archived }); await loadPrefs(); sortConvs(); renderConvs(); };
-  const dis = el("button", { textContent: "رسايل مؤقتة" + (c.disappear_seconds ? " (" + disLabel(c.disappear_seconds) + ")" : "") });
+  const dis = el("button", { textContent: "رسائل مؤقتة" + (c.disappear_seconds ? " (" + disLabel(c.disappear_seconds) + ")" : "") });
   dis.onclick = () => showDisappear(c);
+  const med = el("button", { textContent: "الوسائط والملفات" });
+  med.onclick = () => showMedia(c);
   const sch = el("button", { textContent: "جدولة رسالة" });
   sch.onclick = () => showScheduler(c);
-  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, pin, mute, arch, dis, sch, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, med, pin, mute, arch, dis, sch, el("button", { textContent: "إغلاق", onclick: closeModal })));
 };
 $("search-btn").onclick = () => {
   searchOn = !searchOn;
@@ -932,7 +935,7 @@ async function runSearch() {
   const { data } = await sb.from("messages").select("id,sender_id,body,created_at").eq("conversation_id", cid).eq("kind", "text").is("deleted_at", null).ilike("body", `%${esc}%`).order("id", { ascending: false }).limit(30);
   if (cid !== current) return;
   await cacheProfiles((data || []).map((m) => m.sender_id).filter((id) => !profiles[id]));
-  if (!data || !data.length) { ul.append(el("li", { textContent: "ما لقيت شي" })); return; }
+  if (!data || !data.length) { ul.append(el("li", { textContent: "لا نتائج" })); return; }
   data.forEach((m) => {
     const li = el("li", { className: "click" }, el("span", {}, el("b", { textContent: (m.sender_id === me.id ? "أنت" : profiles[m.sender_id]?.display_name || "؟") }), el("small", { textContent: m.body.slice(0, 80) })), el("small", { textContent: new Date(m.created_at).toLocaleDateString("ar", { day: "numeric", month: "short" }) }));
     li.onclick = async () => {
@@ -968,7 +971,7 @@ async function showGroupInfo(c) {
         e.stopPropagation();
         rm.disabled = true;
         const { error } = await sb.rpc("remove_from_group", { cid: c.id, uid: p.id });
-        if (error) { msg.textContent = "ما انشال"; rm.disabled = false; return; }
+        if (error) { msg.textContent = "تعذّرت الإزالة"; rm.disabled = false; return; }
         await loadConvs();
         const nc = convs.find((x) => x.id === c.id);
         if (nc) showGroupInfo(nc);
@@ -988,13 +991,13 @@ async function showGroupInfo(c) {
     const cand = friends.filter((p) => !c.members.includes(p.id));
     parts.push(el("h3", { textContent: "إضافة أعضاء" }));
     const al = el("ul", { className: "list" });
-    if (!cand.length) al.append(el("li", { textContent: "كل أصحابك موجودين بالمجموعة" }));
+    if (!cand.length) al.append(el("li", { textContent: "جميع أصدقائك موجودون في المجموعة" }));
     cand.forEach((p) => {
       const b = el("button", { className: "primary", textContent: "إضافة" });
       b.onclick = async () => {
         b.disabled = true;
         const { error } = await sb.rpc("add_to_group", { cid: c.id, uid: p.id });
-        if (error) { msg.textContent = "ما قدرت أضيفه"; b.disabled = false; return; }
+        if (error) { msg.textContent = "تعذّرت إضافته"; b.disabled = false; return; }
         await loadConvs();
         const nc = convs.find((x) => x.id === c.id);
         if (nc) showGroupInfo(nc);
@@ -1007,10 +1010,10 @@ async function showGroupInfo(c) {
   const leave = el("button", { className: "danger", textContent: "مغادرة المجموعة" });
   let larm = false;
   leave.onclick = async () => {
-    if (!larm) { larm = true; leave.textContent = "متأكد؟ بتطلع من المجموعة"; return; }
+    if (!larm) { larm = true; leave.textContent = "هل أنت متأكد؟ ستغادر المجموعة"; return; }
     leave.disabled = true;
     const { error } = await sb.from("members").delete().eq("conversation_id", c.id).eq("user_id", me.id);
-    if (error) { msg.textContent = "ما زبطت"; leave.disabled = false; return; }
+    if (error) { msg.textContent = "لم تنجح العملية"; leave.disabled = false; return; }
     closeModal();
     if (current === c.id) $("back").onclick();
     await loadConvs();
@@ -1027,7 +1030,7 @@ function showGroupEdit(c) {
   save.onclick = async () => {
     save.disabled = true;
     const { error } = await sb.rpc("update_group", { cid: c.id, gname: name.value.trim(), gabout: about.value.trim() });
-    if (error) { err.textContent = "ما انحفظ"; save.disabled = false; return; }
+    if (error) { err.textContent = "تعذّر الحفظ"; save.disabled = false; return; }
     closeModal();
     await loadConvs();
     if (current === c.id) updateHeader(false);
@@ -1043,12 +1046,12 @@ function pickGroupAvatar(c) {
     if (!f) return;
     let blob;
     try { blob = await compressImage(f); }
-    catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة كثير" : ex.message === "too_big" ? "ما قدرت أصغّر الصورة" : "هذا مش ملف صورة"); return; }
+    catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة جدًا" : ex.message === "too_big" ? "تعذّر تصغير الصورة" : "هذا ليس ملف صورة"); return; }
     const path = `${me.id}/grp-${c.id}-${Date.now()}.jpg`;
     const up = await sb.storage.from("avatars").upload(path, blob, { contentType: "image/jpeg", upsert: true });
-    if (up.error) { alert("ما انرفعت الصورة"); return; }
+    if (up.error) { alert("تعذّر رفع الصورة"); return; }
     const { error } = await sb.rpc("set_group_avatar", { cid: c.id, path });
-    if (error) { alert("ما انحفظت الصورة"); return; }
+    if (error) { alert("تعذّر حفظ الصورة"); return; }
     closeModal();
     await loadConvs();
     if (current === c.id) updateHeader(false);
@@ -1229,7 +1232,7 @@ function avatarNode(p, cls = "") {
 // settings page re-renders itself on open; avatar changes trigger a refresh if it is visible
 
 const snippet = (m) => (!m || m.deleted_at) ? "رسالة محذوفة" : m.kind === "sticker" ? "ملصق" : m.kind === "image" ? "صورة" + (m.body ? " " + m.body : "") : m.kind === "voice" ? "رسالة صوتية" : m.kind === "file" ? "ملف: " + (m.body || "").split(" · ")[0] : m.kind === "location" ? "موقع" : m.kind === "poll" ? "استطلاع: " + m.body : m.body;
-const fmtSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + " ميجا" : Math.max(1, Math.round(b / 1024)) + " كيلو";
+const fmtSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + " ميغابايت" : Math.max(1, Math.round(b / 1024)) + " كيلو";
 const SVG_USERS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.6"/><path d="M18.5 14.6c1.9.8 3 2.4 3 4.4"/></svg>';
 const SVG_PIN = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 3h6v2l-1 1v4l3 3v1H7v-1l3-3V6L9 5V3z"/><rect x="11" y="14" width="2" height="7" rx="1"/></svg>';
 const SVG_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
@@ -1389,7 +1392,7 @@ function buildBubble(m) {
     Object.entries(counts).forEach(([e, n]) => row.append(el("span", { className: "chip" + (rs[me.id] === e ? " mine" : ""), textContent: e + (n > 1 ? " " + n : "") })));
     bubble.append(row);
   }
-  if (kind !== "deleted") bubble.onclick = () => messageMenu(msgCache.get(m.id) || m);
+  if (kind !== "deleted") attachGestures(bubble, m);
   return bubble;
 }
 
@@ -1422,7 +1425,7 @@ function messageMenu(m) {
     const on = !stars.has(m.id);
     closeModal();
     const { error } = await sb.rpc("star", { mid: m.id, on_flag: on });
-    if (error) { alert("ما انحفظت"); return; }
+    if (error) { alert("تعذّر الحفظ"); return; }
     if (on) stars.add(m.id); else stars.delete(m.id);
     const b = els.get(m.id), mm = msgCache.get(m.id);
     if (b && mm) { const nb = buildBubble(mm); b.replaceWith(nb); els.set(m.id, nb); }
@@ -1433,10 +1436,10 @@ function messageMenu(m) {
     const del = el("button", { className: "danger", textContent: "حذف للجميع" });
     let armed = false;
     del.onclick = async () => {
-      if (!armed) { armed = true; del.textContent = "تأكيد الحذف؟ ما فيه رجعة"; return; }
+      if (!armed) { armed = true; del.textContent = "تأكيد الحذف؟ لا يمكن التراجع"; return; }
       del.disabled = true;
       const { data, error } = await sb.rpc("delete_message", { mid: m.id });
-      if (error) { alert("ما انحذفت الرسالة"); closeModal(); return; }
+      if (error) { alert("تعذّر حذف الرسالة"); closeModal(); return; }
       if (data) await sb.storage.from("media").remove([data]);
       closeModal();
       await syncDeleted(current);
@@ -1449,13 +1452,13 @@ function messageMenu(m) {
 function forwardPicker(m) {
   const ul = el("ul", { className: "list" });
   const targets = convs.filter((c) => c.id !== current);
-  if (!targets.length) ul.append(el("li", { textContent: "ما في محادثة تانية توجّه إلها" }));
+  if (!targets.length) ul.append(el("li", { textContent: "لا توجد محادثة أخرى لإعادة التوجيه إليها" }));
   targets.forEach((c) => {
     const li = el("li", { className: "click" }, c.kind === "group" ? grpAvatarNode(c) : avatarNode(c.other), el("span", { className: "grow" }, el("b", { textContent: c.title })));
     li.onclick = async () => {
       li.style.opacity = ".5";
       const err = await forwardMsg(m, c.id);
-      if (err) { alert("ما انبعت التوجيه"); li.style.opacity = ""; return; }
+      if (err) { alert("تعذّرت إعادة التوجيه"); li.style.opacity = ""; return; }
       closeModal();
       nav("chats");
       openConv(c.id);
@@ -1495,19 +1498,19 @@ function showDisappear(c) {
     const { error } = await sb.rpc("set_disappear", { cid: c.id, secs });
     if (!error) await loadConvs();
   } });
-  openModal(el("h2", { className: "engrave", textContent: "رسايل مؤقتة" }),
-    el("p", { className: "sub", textContent: "الرسايل الجديدة بتنحذف للجميع بعد المدة اللي بتختارها." }),
-    el("div", { className: "sheet" }, mk("طافي", null), mk("بعد ساعة", 3600), mk("بعد 24 ساعة", 86400), mk("بعد أسبوع", 604800), el("button", { textContent: "إلغاء", onclick: closeModal })));
+  openModal(el("h2", { className: "engrave", textContent: "رسائل مؤقتة" }),
+    el("p", { className: "sub", textContent: "تُحذف الرسائل الجديدة للجميع بعد المدة التي تختارها." }),
+    el("div", { className: "sheet" }, mk("متوقف", null), mk("بعد ساعة", 3600), mk("بعد 24 ساعة", 86400), mk("بعد أسبوع", 604800), el("button", { textContent: "إلغاء", onclick: closeModal })));
 }
 function showScheduler(c) {
-  const ta = el("textarea", { rows: 3, maxLength: 4000, placeholder: "الرسالة اللي بدك تبعتها" });
+  const ta = el("textarea", { rows: 3, maxLength: 4000, placeholder: "الرسالة التي تريد إرسالها" });
   const dt = el("input", { type: "datetime-local" });
   const err = el("p", { className: "err" });
   const list = el("ul", { className: "list" });
   const reload = async () => {
     list.replaceChildren();
     const { data } = await sb.from("scheduled_messages").select("*").eq("conversation_id", c.id).is("sent_at", null).order("send_at");
-    if (!data || !data.length) { list.append(el("li", { textContent: "ما في رسايل مجدولة" })); return; }
+    if (!data || !data.length) { list.append(el("li", { textContent: "لا توجد رسائل مجدولة" })); return; }
     data.forEach((s) => {
       const del = el("button", { className: "danger", textContent: "إلغاء" });
       del.onclick = async () => { await sb.rpc("cancel_scheduled", { sid: s.id }); reload(); };
@@ -1518,11 +1521,11 @@ function showScheduler(c) {
   go.onclick = async () => {
     const body = ta.value.trim();
     const at = dt.value ? new Date(dt.value) : null;
-    if (!body || !at) { err.textContent = "كتب الرسالة وحدد الوقت"; return; }
-    if (at.getTime() < Date.now() + 60000) { err.textContent = "اختار وقت بعد دقيقة عالأقل"; return; }
+    if (!body || !at) { err.textContent = "اكتب الرسالة وحدّد الوقت"; return; }
+    if (at.getTime() < Date.now() + 60000) { err.textContent = "اختر وقتًا بعد دقيقة على الأقل"; return; }
     go.disabled = true;
     const { error } = await sb.rpc("schedule_message", { cid: c.id, body, at: at.toISOString() });
-    if (error) { err.textContent = "ما انحفظت"; go.disabled = false; return; }
+    if (error) { err.textContent = "تعذّر الحفظ"; go.disabled = false; return; }
     ta.value = ""; dt.value = ""; go.disabled = false;
     reload();
   };
@@ -1538,7 +1541,7 @@ async function showStarred() {
   if (ids.length) { const { data } = await sb.from("messages").select("*").in("id", ids); msgs = data || []; }
   const byId = {}; msgs.forEach((m) => (byId[m.id] = m));
   const ul = el("ul", { className: "list" });
-  if (!st || !st.length) ul.append(el("li", { textContent: "ما في رسايل محفوظة. افتح أي رسالة واختار «حفظ بنجمة»." }));
+  if (!st || !st.length) ul.append(el("li", { textContent: "لا توجد رسائل محفوظة. افتح أي رسالة واختر «حفظ بنجمة»." }));
   (st || []).forEach((r) => {
     const m = byId[r.message_id];
     if (!m) return;
@@ -1548,7 +1551,7 @@ async function showStarred() {
     li.onclick = () => { closeModal(); nav("chats"); openConv(r.conversation_id); };
     ul.append(li);
   });
-  openModal(el("h2", { className: "engrave", textContent: "الرسايل المحفوظة" }), ul, el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  openModal(el("h2", { className: "engrave", textContent: "الرسائل المحفوظة" }), ul, el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
 }
 function editMessage(m) {
   const inp = el("input", { value: m.body, maxLength: 4000 });
@@ -1560,7 +1563,7 @@ function editMessage(m) {
     if (nb === m.body) { closeModal(); return; }
     save.disabled = true;
     const { error } = await sb.rpc("edit_message", { mid: m.id, nb });
-    if (error) { err.textContent = "ما انعدلت"; save.disabled = false; return; }
+    if (error) { err.textContent = "تعذّر التعديل"; save.disabled = false; return; }
     closeModal();
     await syncEdits(current);
   };
@@ -1582,7 +1585,7 @@ $("lightbox").onclick = () => { $("lightbox").classList.add("hidden"); $("lightb
 async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
   const { error } = await sb.from("messages").insert(row);
-  if (error) { alert("ما انرسلت الرسالة"); return false; }
+  if (error) { alert("تعذّر إرسال الرسالة"); return false; }
   sendPop();
   if (current) { delete drafts[current]; saveDrafts(); }
   setReply(null);
@@ -1641,22 +1644,22 @@ $("doc-file").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file || !current) return;
-  if (file.size > 20 * 1024 * 1024) { alert("الملف أكبر من 20 ميجا"); return; }
+  if (file.size > 20 * 1024 * 1024) { alert("الملف أكبر من 20 ميغابايت"); return; }
   const ext = ((file.name.split(".").pop() || "bin").toLowerCase()).replace(/[^a-z0-9]/g, "").slice(0, 10) || "bin";
   const path = mediaPath(ext);
   const up = await sb.storage.from("media").upload(path, file, { contentType: file.type || "application/octet-stream" });
-  if (up.error) { alert("ما انرفع الملف"); return; }
+  if (up.error) { alert("تعذّر رفع الملف"); return; }
   const ok = await insertMessage({ kind: "file", media_path: path, body: `${file.name} · ${fmtSize(file.size)}` });
   if (!ok) await sb.storage.from("media").remove([path]);
 };
 function sendLocation() {
-  if (!navigator.geolocation) { alert("المتصفح ما بيدعم تحديد الموقع"); return; }
-  const note = el("p", { className: "sub", textContent: "جاري تحديد موقعك…" });
+  if (!navigator.geolocation) { alert("المتصفح لا يدعم تحديد الموقع"); return; }
+  const note = el("p", { className: "sub", textContent: "جارٍ تحديد موقعك…" });
   openModal(el("h2", { className: "engrave", textContent: "مشاركة الموقع" }), note);
   navigator.geolocation.getCurrentPosition(async (pos) => {
     closeModal();
     await insertMessage({ kind: "location", body: pos.coords.latitude.toFixed(6) + "," + pos.coords.longitude.toFixed(6) });
-  }, () => { note.textContent = "ما قدرت حدد الموقع. تأكد إن الإذن مسموح."; }, { enableHighAccuracy: true, timeout: 15000 });
+  }, () => { note.textContent = "تعذّر تحديد الموقع. تأكد من منح الإذن."; }, { enableHighAccuracy: true, timeout: 15000 });
 }
 function showPollMaker() {
   const q = el("input", { placeholder: "السؤال", maxLength: 500 });
@@ -1668,10 +1671,10 @@ function showPollMaker() {
   create.onclick = async () => {
     const question = q.value.trim();
     const options = [...optsWrap.children].map((i) => i.value.trim()).filter(Boolean);
-    if (!question || options.length < 2) { err.textContent = "كتب سؤال وخيارين عالأقل"; return; }
+    if (!question || options.length < 2) { err.textContent = "اكتب سؤالًا وخيارين على الأقل"; return; }
     create.disabled = true;
     const { error } = await sb.rpc("create_poll", { cid: current, question, options });
-    if (error) { err.textContent = "ما انعمل الاستطلاع"; create.disabled = false; return; }
+    if (error) { err.textContent = "تعذّر إنشاء الاستطلاع"; create.disabled = false; return; }
     closeModal();
     await fetchMsgs();
   };
@@ -1730,6 +1733,86 @@ async function registerPush() {
   } catch (e) { /* web or plugin missing */ }
 }
 
+
+// ---------- toast ----------
+let toastT = null;
+function toast(msg) {
+  let t = $("toast");
+  if (!t) { t = el("div", { id: "toast" }); document.body.append(t); }
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 1900);
+}
+$("call-btn").onclick = () => toast("المكالمات الصوتية قريبًا");
+$("video-btn").onclick = () => toast("مكالمات الفيديو قريبًا");
+
+// ---------- gestures: tap = nothing special, swipe = reply, long-press = quick reactions ----------
+let qrBox = null;
+function closeQR() { if (qrBox) { qrBox.remove(); qrBox = null; } }
+document.addEventListener("pointerdown", (e) => { if (qrBox && !qrBox.contains(e.target)) closeQR(); }, true);
+function quickReact(bubble, m) {
+  closeQR();
+  const mm = msgCache.get(m.id) || m;
+  const mineReact = reacts[mm.id]?.[me.id];
+  qrBox = el("div", { className: "qr" });
+  ["👍", "❤️", "😂", "😮", "😢", "🙏"].forEach((e) => qrBox.append(el("button", { className: "emo" + (mineReact === e ? " sel" : ""), type: "button", textContent: e, onclick: async () => {
+    closeQR();
+    await sb.rpc("react", { mid: mm.id, e: mineReact === e ? null : e });
+    await syncReactions(current);
+  } })));
+  qrBox.append(el("button", { className: "more", type: "button", textContent: "⋯", title: "المزيد", onclick: () => { closeQR(); messageMenu(mm); } }));
+  document.body.append(qrBox);
+  const r = bubble.getBoundingClientRect();
+  const w = qrBox.offsetWidth;
+  qrBox.style.top = Math.max(8, r.top - 54) + "px";
+  qrBox.style.left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8) + "px";
+  if (navigator.vibrate) try { navigator.vibrate(15); } catch {}
+}
+function attachGestures(bubble, m) {
+  let sx = 0, sy = 0, dx = 0, timer = null, down = false, moved = false, lp = false;
+  const clear = () => { clearTimeout(timer); timer = null; };
+  bubble.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || e.target.closest("a,button,audio,iframe,input")) return;
+    down = true; moved = false; lp = false; sx = e.clientX; sy = e.clientY; dx = 0;
+    clear(); timer = setTimeout(() => { if (!moved) { lp = true; quickReact(bubble, m); } }, 450);
+  });
+  bubble.addEventListener("pointermove", (e) => {
+    if (!down) return;
+    const ddx = e.clientX - sx, ddy = e.clientY - sy;
+    if (Math.abs(ddy) > 12 || (!moved && Math.abs(ddx) > 10 && Math.abs(ddx) < Math.abs(ddy))) { clear(); if (Math.abs(ddy) > 12) { down = false; bubble.style.transform = ""; return; } }
+    if (Math.abs(ddx) > 10) { moved = true; clear(); dx = Math.max(-90, Math.min(90, ddx)); bubble.style.transition = "none"; bubble.style.transform = `translateX(${dx}px)`; }
+  });
+  const end = () => {
+    clear();
+    if (!down) return; down = false;
+    bubble.style.transition = ""; bubble.style.transform = "";
+    if (moved && Math.abs(dx) > 60) { setReply(msgCache.get(m.id) || m); if (navigator.vibrate) try { navigator.vibrate(10); } catch {} }
+  };
+  bubble.addEventListener("pointerup", end);
+  bubble.addEventListener("pointercancel", () => { clear(); down = false; bubble.style.transition = ""; bubble.style.transform = ""; });
+  bubble.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!lp) quickReact(bubble, m); });
+  bubble.addEventListener("click", (e) => { if (e.detail === 2) messageMenu(msgCache.get(m.id) || m); });
+}
+
+// ---------- media archive ----------
+async function showMedia(c) {
+  const grid = el("div", { className: "mgrid" });
+  const files = el("ul", { className: "list" });
+  const tabs = el("div", { className: "seg" });
+  const bI = el("button", { className: "active", textContent: "الصور", type: "button" });
+  const bF = el("button", { textContent: "الملفات", type: "button" });
+  tabs.append(bI, bF);
+  bI.onclick = () => { bI.classList.add("active"); bF.classList.remove("active"); grid.classList.remove("hidden"); files.classList.add("hidden"); };
+  bF.onclick = () => { bF.classList.add("active"); bI.classList.remove("active"); files.classList.remove("hidden"); grid.classList.add("hidden"); };
+  files.classList.add("hidden");
+  openModal(el("h2", { className: "engrave", textContent: "الوسائط والملفات" }), tabs, grid, files, el("button", { textContent: "إغلاق", onclick: closeModal }));
+  const { data } = await sb.from("messages").select("id,kind,media_path,body").eq("conversation_id", c.id).in("kind", ["image", "file"]).is("deleted_at", null).order("id", { ascending: false }).limit(200);
+  const imgs = (data || []).filter((m) => m.kind === "image" && m.media_path), docs = (data || []).filter((m) => m.kind === "file" && m.media_path);
+  if (!imgs.length) grid.append(el("p", { className: "empty", textContent: "لا توجد صور" }));
+  imgs.forEach((m) => { const img = el("img", { className: "mthumb", alt: "صورة", loading: "lazy" }); signedUrl(m.media_path, "media").then((u) => { img.src = u; }); img.onclick = () => { $("lightbox").querySelector("img").src = img.src; $("lightbox").classList.remove("hidden"); }; grid.append(img); });
+  if (!docs.length) files.append(el("li", { textContent: "لا توجد ملفات" }));
+  docs.forEach((m) => { const ico = el("i", { className: "fileico" }); ico.innerHTML = SVG_DOC; const li = el("li", { className: "click" }, ico, el("span", { className: "grow" }, el("span", { textContent: (m.body || "").split(" · ")[0] || "ملف" }), el("small", { textContent: (m.body || "").split(" · ")[1] || "" }))); li.onclick = async () => { const u = await signedUrl(m.media_path, "media"); if (u) window.open(u, "_blank"); }; files.append(li); });
+}
+
 // ---------- images ----------
 function mediaPath(ext) { return `${current}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`; }
 $("img-file").onchange = async (e) => {
@@ -1738,7 +1821,7 @@ $("img-file").onchange = async (e) => {
   if (!file || !current) return;
   let blob;
   try { blob = await compressImage(file); }
-  catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة كثير" : ex.message === "too_big" ? "ما قدرت أصغّر الصورة" : "هذا مش ملف صورة"); return; }
+  catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة جدًا" : ex.message === "too_big" ? "تعذّر تصغير الصورة" : "هذا ليس ملف صورة"); return; }
   const url = URL.createObjectURL(blob);
   const cap = el("input", { placeholder: "تعليق (اختياري)", maxLength: 500 });
   const err = el("p", { className: "err" });
@@ -1748,7 +1831,7 @@ $("img-file").onchange = async (e) => {
     send.disabled = true; err.textContent = "";
     const path = mediaPath("jpg");
     const up = await sb.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
-    if (up.error) { err.textContent = "ما انرفعت الصورة"; send.disabled = false; return; }
+    if (up.error) { err.textContent = "تعذّر رفع الصورة"; send.disabled = false; return; }
     const ok = await insertMessage({ kind: "image", media_path: path, body: cap.value.trim() });
     if (!ok) { await sb.storage.from("media").remove([path]); send.disabled = false; return; }
     URL.revokeObjectURL(url); closeModal();
@@ -1771,7 +1854,7 @@ function cancelVoice() {
 }
 function voiceFallback(reason) {
   $("voice-file-btn").classList.remove("hidden");
-  alert(reason + "\n\nإذا ما زبط، استخدم زر المايك الثاني اللي ظهر بالشريط: بيسجّل من تطبيق الصوت تبع الجوال.");
+  alert(reason + "\n\nإن لم ينجح ذلك، استخدم زر الميكروفون الثاني الظاهر في الشريط: يسجّل من تطبيق الصوت في الجهاز.");
 }
 $("mic-btn").onclick = async () => {
   if (!current || recorder) return;
@@ -1793,7 +1876,7 @@ $("voice-file").onchange = (e) => {
   const f = e.target.files && e.target.files[0];
   e.target.value = "";
   if (!f || !current) return;
-  if (f.size > 5 * 1024 * 1024) { alert("الملف أكبر من 5 ميجا. سجّل مقطع أقصر."); return; }
+  if (f.size > 5 * 1024 * 1024) { alert("الملف أكبر من 5 ميغابايت. سجّل مقطعًا أقصر."); return; }
   if (recorder) { recorder.cancel(); recorder = null; }
   if (voice) URL.revokeObjectURL(voice.url);
   voice = { blob: f, secs: 0, mime: f.type || "audio/webm", url: URL.createObjectURL(f) };
@@ -1821,7 +1904,7 @@ $("vp-send").onclick = async () => {
   const type = baseMime(v.mime);
   const path = mediaPath(extOf(type));
   const up = await sb.storage.from("media").upload(path, v.blob, { contentType: type });
-  if (up.error) { alert("ما انرفع التسجيل"); $("vp-send").disabled = false; return; }
+  if (up.error) { alert("تعذّر رفع التسجيل"); $("vp-send").disabled = false; return; }
   const ok = await insertMessage({ kind: "voice", media_path: path, body: String(v.secs) });
   $("vp-send").disabled = false;
   if (!ok) { await sb.storage.from("media").remove([path]); return; }
@@ -1876,7 +1959,7 @@ $("sticker-btn").onclick = async () => {
 async function loadStickers() {
   const { data } = await sb.from("stickers").select("*").order("created_at", { ascending: false });
   const grid = $("sticker-grid"); grid.replaceChildren();
-  if (!data || !data.length) grid.append(el("small", { className: "sub", textContent: "ما عندك ملصقات. أنشئ من صورة أو فيديو." }));
+  if (!data || !data.length) grid.append(el("small", { className: "sub", textContent: "لا توجد ملصقات. أنشئ ملصقًا من صورة أو فيديو." }));
   for (const s of data || []) {
     const img = el("img", { alt: "" });
     signedUrl(s.path).then((u) => { img.src = u; });
@@ -1896,7 +1979,7 @@ async function handleStickerFile(file, msg) {
   msg.textContent = "";
   if (!file) return;
   try {
-    msg.textContent = "جاري التجهيز...";
+    msg.textContent = "جارٍ التجهيز...";
     const { blob, ext, animated } = await makeSticker(file, (pct) => { msg.textContent = `جاري التجهيز ${pct}%`; });
     const path = `${me.id}/${crypto.randomUUID()}.${ext}`;
     const up = await sb.storage.from("stickers").upload(path, blob, { contentType: blob.type });
@@ -1907,7 +1990,7 @@ async function handleStickerFile(file, msg) {
     loadStickers();
   } catch (ex) {
     const m = ex.message || "";
-    msg.textContent = m === "too_big" || m === "input_too_big" ? "الملف كبير، جرب أصغر أو أقصر" : m === "type" ? "اختار صورة أو فيديو" : "ما انعمل الملصق";
+    msg.textContent = m === "too_big" || m === "input_too_big" ? "الملف كبير، جرّب ملفًا أصغر أو أقصر" : m === "type" ? "اختر صورة أو فيديو" : "تعذّر إنشاء الملصق";
   }
 }
 $("sticker-file").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; handleStickerFile(f, $("sticker-msg")); };
@@ -1917,7 +2000,7 @@ function openNewGroup() {
   const name = el("input", { placeholder: "اسم المجموعة" });
   const err = el("p", { className: "err" });
   const ul = el("ul", { className: "list" });
-  if (!friends.length) ul.append(el("li", { textContent: "ضيف أصحاب أول" }));
+  if (!friends.length) ul.append(el("li", { textContent: "أضف أصدقاء أولًا" }));
   friends.forEach((p) => {
     const cb = el("input", { type: "checkbox", value: p.id });
     cb.style.width = "auto"; cb.style.margin = "0";
@@ -1926,10 +2009,10 @@ function openNewGroup() {
   const create = el("button", { className: "primary", textContent: "إنشاء" });
   create.onclick = async () => {
     const ids = [...ul.querySelectorAll("input:checked")].map((i) => i.value);
-    if (!name.value.trim()) { err.textContent = "اكتب اسم للمجموعة"; return; }
-    if (!ids.length) { err.textContent = "اختار صاحب واحد على الأقل"; return; }
+    if (!name.value.trim()) { err.textContent = "اكتب اسمًا للمجموعة"; return; }
+    if (!ids.length) { err.textContent = "اختر صديقًا واحدًا على الأقل"; return; }
     const { data, error } = await sb.rpc("create_group", { gname: name.value.trim(), member_ids: ids });
-    if (error) { err.textContent = "صار خطأ"; return; }
+    if (error) { err.textContent = "حدث خطأ"; return; }
     closeModal();
     await loadConvs();
     nav("chats");
@@ -1981,3 +2064,5 @@ function stopLive() {
 decorate();
 setMode("login");
 sb.auth.getSession().then(({ data }) => { if (!data.session) showAuth(); });
+
+new MutationObserver(() => { const s = $("chat-status"); s.classList.toggle("online", s.textContent.includes("متصل الآن")); }).observe($("chat-status"), { childList: true, characterData: true, subtree: true });
