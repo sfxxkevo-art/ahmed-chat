@@ -458,3 +458,25 @@ button .ico svg,.x svg{width:16px;height:16px}
 .srow .grow{min-width:0}
 html,body{overflow-x:hidden}
 #app{overflow-x:clip}
+
+/* ===== v7: keyboard / scroll performance ===== */
+/* no backdrop blur anywhere except the modal sheet: it forced a repaint of every bubble on each keyboard resize */
+.m,.cbtn,.send-btn,.chip-f,.search-pill,#bbar,.hbtn,.scard,.qr,#chat-head,#send-form,#rec-bar,#modal,#modal-card,#side,#toast{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+:root{--glass:rgba(255,255,255,.82)}
+html[data-theme=dark]{--glass:rgba(28,40,72,.9)}
+.m{will-change:auto!important}
+body::before{animation:none!important;will-change:auto!important}
+body.kb *,body.kb *::before,body.kb *::after{animation:none!important;transition:none!important}
+body.kb::before{display:none}
+#msgs{overscroll-behavior:contain}
+/* swipe-to-reply (one direction) */
+.m{position:relative}
+.swico{position:absolute;top:50%;right:-36px;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .12s,background .15s}
+.swico.hit{background:#1fae6b}
+.swico svg{width:16px;height:16px}
+/* voice seek bar */
+.vbars{height:34px;padding:0;touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none}
+.vbars i{transition:none;opacity:.4}
+.vbars i.p{opacity:1}
+/* video */
+.pvid{display:block;max-width:240px;width:100%;max-height:320px;border-radius:12px;background:#000}
