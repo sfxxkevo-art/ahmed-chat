@@ -24,22 +24,71 @@ export async function compressImage(file) {
 
 export function audioMime() {
   if (typeof MediaRecorder === "undefined") return null;
-  for (const t of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
-    if (MediaRecorder.isTypeSupported(t)) return t;
+  for (const t of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg", "audio/aac", "audio/3gpp"]) {
+    try { if (MediaRecorder.isTypeSupported(t)) return t; } catch {}
   }
   return "";
 }
 
-export function baseMime(m) { return (m || "").split(";")[0] || "audio/webm"; }
-export function extOf(m) { return { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "image/jpeg": "jpg" }[baseMime(m)] || "bin"; }
+export function baseMime(m) { return (m || "").split(";")[0].trim() || "audio/webm"; }
+const EXT = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/ogg": "ogg", "audio/aac": "aac", "audio/3gpp": "3gp", "audio/amr": "amr", "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "image/jpeg": "jpg" };
+export function extOf(m) { return EXT[baseMime(m)] || "bin"; }
+
+// what the phone/browser can actually do, so the UI can say something useful
+export function voiceEnv() {
+  const ua = navigator.userAgent || "";
+  const webview = /(WhatsApp|Instagram|FBAN|FBAV|FB_IAB|Line\/|Snapchat|MicroMessenger|; wv\))/i.test(ua);
+  const secure = (typeof window.isSecureContext === "boolean") ? window.isSecureContext : location.protocol === "https:";
+  const hasGum = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const hasRec = typeof MediaRecorder !== "undefined";
+  return { webview, secure, hasGum, hasRec };
+}
+
+// Arabic explanation for why recording could not start
+export function voiceErrorText(code) {
+  const env = voiceEnv();
+  const openChrome = env.webview ? " أنت فاتح الرابط جوّا تطبيق (واتساب مثلاً)، وهاد التطبيق ما بيعطي إذن المايك. اضغط ⋮ فوق واختار «فتح في Chrome»." : "";
+  switch (code) {
+    case "insecure":
+      return "التسجيل لازم يكون على رابط آمن https. افتح الموقع من رابطه الأصلي." + openChrome;
+    case "unsupported":
+      return "متصفحك ما بيدعم التسجيل الصوتي." + openChrome;
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+    case "SecurityError":
+      return "المتصفح رفض إذن المايك. اضغط على أيقونة القفل جنب العنوان واسمح بالمايك، وبعدين جرّب مرة ثانية." + openChrome;
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+      return "ما لقيت مايك على الجهاز.";
+    case "NotReadableError":
+    case "TrackStartError":
+      return "المايك مشغول بتطبيق ثاني. سكّر التطبيقات اللي عم تستخدم المايك وجرّب.";
+    default:
+      return "ما قدرت أبلّش التسجيل." + openChrome;
+  }
+}
 
 export class Recorder {
   async start(onTick) {
-    const mime = audioMime();
-    if (mime === null) throw new Error("unsupported");
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const env = voiceEnv();
+    if (!env.secure) { const e = new Error("insecure"); e.code = "insecure"; throw e; }
+    if (!env.hasGum || !env.hasRec) { const e = new Error("unsupported"); e.code = "unsupported"; throw e; }
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (err) {
+      const e = new Error((err && err.name) || "error"); e.code = (err && err.name) || "error"; throw e;
+    }
+    const preferred = audioMime();
+    const tries = preferred ? [preferred, "audio/webm", "audio/mp4", "audio/ogg", ""] : [""];
+    this.rec = null;
+    for (const t of tries) {
+      try { this.rec = new MediaRecorder(this.stream, t ? { mimeType: t, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 }); break; } catch {}
+    }
+    if (!this.rec) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      const e = new Error("unsupported"); e.code = "unsupported"; throw e;
+    }
     this.chunks = [];
-    this.rec = new MediaRecorder(this.stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 });
     this.rec.ondataavailable = (e) => { if (e.data && e.data.size) this.chunks.push(e.data); };
     this.t0 = Date.now();
     this.done = false;
