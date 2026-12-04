@@ -110,3 +110,52 @@ h3{margin:14px 0 4px;font-size:14px;color:#6b717b}
 #attach-btn{display:inline-flex;align-items:center;cursor:pointer;padding:0 10px}
 .prev-img{max-width:100%;max-height:50vh;display:block;margin:0 auto 8px;border-radius:8px}
 button.danger{background:linear-gradient(#e8b4ae,#c0675d);color:#fff;border-color:#a8483e}
+
+/* v4 */
+.code-box{font:700 20px/1.6 ui-monospace,Menlo,Consolas,monospace;letter-spacing:1px;text-align:center;background:#fff;border:2px dashed #8d949e;border-radius:10px;padding:12px;margin:10px 0;user-select:all;word-break:break-all}
+.reacts{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}
+.chip{background:rgba(0,0,0,.07);border:1px solid rgba(0,0,0,.12);border-radius:12px;padding:0 7px;font-size:13px}
+.chip.mine{background:#cfe0f7;border-color:#2b7be4}
+.emoji-row{display:flex;gap:6px;justify-content:center;margin-bottom:10px}
+.emoji-row button.emo{font-size:24px;padding:4px 8px;width:auto;margin:0}
+.emoji-row button.emo.sel{outline:2px solid #2b7be4}
+.list li .unread.muted{background:#9aa1ab}
+#search-bar{padding:8px 12px;background:#eceef1;border-bottom:1px solid #c9ced5}
+#search-bar .list{max-height:30vh;overflow:auto;margin:6px 0 0}
+#conv-menu,#search-btn{padding:4px 10px;font-size:18px}
+#forgot{margin:0}
+
+/* dark theme */
+html[data-theme=dark] body{color:#e6e8ec;background-color:#14161a;background-image:linear-gradient(135deg,#1b1e23 0%,#15171b 50%,#101215 100%)}
+html[data-theme=dark] #deco svg{stroke:#4a5260}
+html[data-theme=dark] input{background:#1f2328;border-color:#3a414b;color:#e6e8ec;box-shadow:inset 0 1px 3px rgba(0,0,0,.5)}
+html[data-theme=dark] button{background:linear-gradient(#2c3139,#22262c);border-color:#3a414b;color:#e6e8ec;text-shadow:none;box-shadow:0 1px 2px rgba(0,0,0,.5)}
+html[data-theme=dark] .primary{background:linear-gradient(#4a78b8,#2f5a96);border-color:#2a4f86;color:#fff}
+html[data-theme=dark] .ghost{background:transparent;border-color:transparent;box-shadow:none;color:#c3c8d0}
+html[data-theme=dark] .tabs button.active{background:linear-gradient(#4a78b8,#2f5a96);color:#fff}
+html[data-theme=dark] .engrave{text-shadow:none;color:#e6e8ec}
+html[data-theme=dark] .sub,html[data-theme=dark] .empty,html[data-theme=dark] #side header small,html[data-theme=dark] #chat-info small,html[data-theme=dark] .list small,html[data-theme=dark] h3,html[data-theme=dark] #typing,html[data-theme=dark] .m .t,html[data-theme=dark] .m .tick{color:#98a0ab}
+html[data-theme=dark] .screen{background:rgba(10,11,13,.6)}
+html[data-theme=dark] #modal{background:rgba(0,0,0,.6)}
+html[data-theme=dark] .card{background:linear-gradient(#23272d,#1c1f24);border-color:#3a414b;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+html[data-theme=dark] #side{background:rgba(24,27,32,.9);border-color:#2f353d}
+html[data-theme=dark] #chat-head{background:linear-gradient(#262a31,#1d2025);border-color:#2f353d;box-shadow:none}
+html[data-theme=dark] .m{background:linear-gradient(#2a2f36,#23272d);border-color:#3a414b;color:#e6e8ec;box-shadow:none}
+html[data-theme=dark] .m.mine{background:linear-gradient(#2f5a96,#274c80);border-color:#2a4f86}
+html[data-theme=dark] .m.mine .t,html[data-theme=dark] .m.mine .tick{color:#c8d7ee}
+html[data-theme=dark] .m .who{color:#aab2bd}
+html[data-theme=dark] .m.deleted{background:#1b1e23;color:#7d8590}
+html[data-theme=dark] .m.stk{background:none}
+html[data-theme=dark] .quote{background:rgba(255,255,255,.07);color:#c3c8d0;border-color:#6d89b3}
+html[data-theme=dark] #reply-bar,html[data-theme=dark] #rec-bar,html[data-theme=dark] #voice-prev,html[data-theme=dark] #sticker-panel,html[data-theme=dark] #search-bar{background:#1d2025;border-color:#2f353d}
+html[data-theme=dark] #reply-bar span{color:#98a0ab}
+html[data-theme=dark] #send-form{background:linear-gradient(#22262c,#1a1d21);border-color:#2f353d}
+html[data-theme=dark] .sk{background:#262a31;border-color:#3a414b}
+html[data-theme=dark] .list li{border-color:#2b3037}
+html[data-theme=dark] .list li.click:hover,html[data-theme=dark] .list li.sel{background:#262a31}
+html[data-theme=dark] .code-box{background:#14161a;border-color:#4a78b8}
+html[data-theme=dark] .chip{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.18)}
+html[data-theme=dark] .chip.mine{background:#2f5a96;border-color:#6d9be0}
+html[data-theme=dark] button.danger{background:linear-gradient(#b5524a,#8f3a33);color:#fff;border-color:#7a2f29}
+html[data-theme=dark] .err{color:#ff8a7e}
+html[data-theme=dark] .m.flash{outline-color:#6d9be0}
