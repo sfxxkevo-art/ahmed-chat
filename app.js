@@ -175,21 +175,27 @@ if (mqDark.addEventListener) mqDark.addEventListener("change", () => { if (setti
 applyTheme();
 applyFont();
 
-// in-app notification sound (short blip on incoming messages)
+// in-app sounds (WebAudio, no asset files)
 let actx = null;
-function blip() {
+function tone(freq, dur, vol, type, delay) {
   if (!settings.sound) return;
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === "suspended") actx.resume();
+    const t0 = actx.currentTime + (delay || 0);
     const o = actx.createOscillator(), g = actx.createGain();
-    o.type = "sine"; o.frequency.value = 740;
-    g.gain.setValueAtTime(0.06, actx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.15);
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     o.connect(g); g.connect(actx.destination);
-    o.start(); o.stop(actx.currentTime + 0.16);
+    o.start(t0); o.stop(t0 + dur + 0.02);
   } catch {}
 }
+function blip() { tone(740, 0.15, 0.06); }                                    // incoming message while in the chat
+function sendPop() { tone(520, 0.09, 0.05); tone(780, 0.12, 0.05, "sine", 0.07); }   // my message sent
+let lastTypingTick = 0;
+function typingTick() { const n = Date.now(); if (n - lastTypingTick < 2500) return; lastTypingTick = n; tone(1150, 0.05, 0.018, "triangle"); }
 
 // ---------- recovery code ----------
 async function showNewRecovery(first) {
@@ -546,7 +552,12 @@ function cropAvatar(file) {
 
 // ---------- nav (bottom glass bar) ----------
 function nav(tab) {
-  ["chats", "friends", "settings"].forEach((t) => $("pane-" + t).classList.toggle("hidden", t !== tab));
+  ["chats", "friends", "settings"].forEach((t) => {
+    const p = $("pane-" + t);
+    const show = t === tab;
+    p.classList.toggle("hidden", !show);
+    if (show) { p.classList.remove("pane-in"); void p.offsetWidth; p.classList.add("pane-in"); }
+  });
   document.querySelectorAll("#bbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   if (tab === "friends") loadFriends();
   if (tab === "settings") renderSettings();
@@ -887,6 +898,8 @@ async function openConv(id) {
   $("placeholder").classList.add("hidden");
   $("chat").classList.remove("hidden");
   $("app").classList.add("in-chat");
+  const mn = $("main");
+  mn.classList.remove("chat-flip"); void mn.offsetWidth; mn.classList.add("chat-flip");
   $("msgs").replaceChildren();
   $("typing").textContent = "";
   $("sticker-panel").classList.add("hidden");
@@ -903,7 +916,13 @@ async function openConv(id) {
   await fetchMsgs();
   $("msg-input").focus();
 }
-$("back").onclick = () => { cancelVoice(); $("app").classList.remove("in-chat"); current = null; leaveTyping(); renderConvs(); };
+$("back").onclick = () => {
+  cancelVoice();
+  const app = $("app");
+  app.classList.add("chat-exit");
+  setTimeout(() => app.classList.remove("in-chat", "chat-exit"), 200);
+  current = null; leaveTyping(); renderConvs();
+};
 
 // ---------- messages ----------
 const els = new Map();           // message id -> bubble element
@@ -1172,6 +1191,7 @@ async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
   const { error } = await sb.from("messages").insert(row);
   if (error) { alert("ما انرسلت الرسالة"); return false; }
+  sendPop();
   setReply(null);
   await fetchMsgs();
   refreshSummary();
@@ -1291,6 +1311,7 @@ function joinTyping(cid) {
       if (!payload || payload.uid === me.id) return;
       typingNames[payload.uid] = payload.name;
       renderTyping();
+      typingTick();
       clearTimeout(typingTimers[payload.uid]);
       typingTimers[payload.uid] = setTimeout(() => clearTyping(payload.uid), 3500);
     })
