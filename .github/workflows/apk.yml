@@ -48,7 +48,7 @@ jobs:
           android {
               signingConfigs {
                   chatra {
-                      storeFile file('../../keystore.jks')
+                      storeFile file('../keystore.jks')
                       storePassword System.getenv('CHATRA_KS_PASS')?.trim()
                       keyAlias 'chatra'
                       keyPassword System.getenv('CHATRA_KS_PASS')?.trim()
