@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="4-favicon-64.png">
 <link rel="apple-touch-icon" href="3-apple-touch-icon.png">
-<meta name="theme-color" content="#2a7fd6">
+<meta name="theme-color" content="#2B53C5">
 <meta name="application-name" content="Chat.ra">
 <meta name="apple-mobile-web-app-title" content="Chat.ra">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
 
 <div id="auth" class="screen hidden">
   <div class="card">
-    <h1 class="engrave">Chat.ra</h1>
+    <h1 class="brand">Chat<span class="dot-blue">.ra</span></h1>
     <p class="sub">سجّل حساب وكلّم أصحابك</p>
     <div class="tabs">
       <button id="tab-login" class="active" type="button">دخول</button>
@@ -37,31 +37,46 @@
 
 <div id="app" class="hidden">
   <aside id="side">
-    <header>
-      <div class="row-flex"><span id="me-avatar"></span><div><b id="me-name" class="engrave"></b><small id="me-user"></small></div></div>
-      <span><button id="settings" class="ghost" type="button" title="الإعدادات">⚙️</button><button id="logout" class="ghost" type="button">خروج</button></span>
+    <header class="brand-head">
+      <b class="brand">Chat<span class="dot-blue">.ra</span></b>
+      <small class="bsub">دردشة خاصة بين الأصحاب</small>
     </header>
-    <nav class="tabs">
-      <button id="nav-chats" class="active" type="button">المحادثات</button>
-      <button id="nav-friends" type="button">الأصحاب <span id="badge" class="badge hidden"></span></button>
-    </nav>
+
     <section id="pane-chats">
-      <button id="new-group" class="primary wide" type="button">+ مجموعة جديدة</button>
+      <div class="search-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg><input id="chat-filter" placeholder="بحث في المحادثات" autocomplete="off"></div>
+      <div class="chips">
+        <button class="chip-f active" data-f="all" type="button">الكل</button>
+        <button class="chip-f" data-f="unread" type="button">غير مقروء</button>
+        <button class="chip-f" data-f="groups" type="button">مجموعات</button>
+        <button class="chip-f" data-f="pinned" type="button">مثبتة</button>
+      </div>
       <ul id="chat-list" class="list"></ul>
       <p id="chats-empty" class="empty hidden">ما في محادثات. ضيف صاحب من «الأصحاب» وابدأ.</p>
+      <button id="fab" class="fab" type="button" title="محادثة جديدة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
     </section>
+
     <section id="pane-friends" class="hidden">
       <form id="add-form" class="row">
         <input id="add-user" placeholder="اسم مستخدم تضيفه" autocapitalize="none" dir="ltr">
         <button class="primary" type="submit">أضف</button>
       </form>
       <p id="add-msg" class="err"></p>
-      <h3>طلبات واردة</h3>
+      <h3 class="ptitle">طلبات واردة</h3>
       <ul id="req-list" class="list"></ul>
-      <h3>أصحابي</h3>
+      <h3 class="ptitle">أصحابي</h3>
       <ul id="friend-list" class="list"></ul>
       <p id="friends-empty" class="empty hidden">ما عندك أصحاب لسا.</p>
     </section>
+
+    <section id="pane-settings" class="hidden">
+      <div id="settings-page"></div>
+    </section>
+
+    <nav id="bbar">
+      <button data-tab="chats" class="active" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/></svg><span>محادثات</span></button>
+      <button data-tab="friends" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.6"/><path d="M18.5 14.6c1.9.8 3 2.4 3 4.4"/></svg><span>أصحاب</span><span id="badge" class="badge hidden"></span></button>
+      <button data-tab="settings" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg><span>إعدادات</span></button>
+    </nav>
   </aside>
 
   <main id="main">
@@ -71,10 +86,10 @@
         <button id="back" class="ghost" type="button">‹ رجوع</button>
         <span id="chat-avatar"></span>
         <div id="chat-info" class="grow">
-          <b id="chat-title" class="engrave"></b>
+          <b id="chat-title"></b>
           <small id="chat-status"></small>
         </div>
-        <button id="search-btn" class="ghost" type="button" title="بحث">🔍</button>
+        <button id="search-btn" class="ghost" type="button" title="بحث"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg></button>
         <button id="conv-menu" class="ghost" type="button" title="خيارات">⋮</button>
       </header>
       <div id="search-bar" class="hidden">
@@ -88,7 +103,7 @@
         <button id="reply-cancel" class="ghost" type="button">✕</button>
       </div>
       <div id="sticker-panel" class="hidden">
-        <div id="sticker-grid"></div>
+        <div id="sticker-grid" class="skgrid"></div>
         <div class="row">
           <label class="primary filebtn">+ ملصق جديد
             <input id="sticker-file" type="file" accept="image/*,video/*" hidden>
@@ -97,23 +112,23 @@
         </div>
       </div>
       <div id="rec-bar" class="hidden">
-        <button id="rec-cancel" class="ghost" type="button" title="إلغاء">🗑</button>
+        <button id="rec-cancel" class="cbtn" type="button" title="إلغاء"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
         <span class="rec-dot"></span><b id="rec-time">0:00</b>
         <span class="grow"></span>
         <button id="rec-stop" class="primary" type="button">إيقاف</button>
       </div>
       <div id="voice-prev" class="hidden">
-        <button id="vp-cancel" class="ghost" type="button" title="إلغاء">🗑</button>
+        <button id="vp-cancel" class="cbtn" type="button" title="إلغاء"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
         <audio id="vp-audio" controls></audio>
-        <button id="vp-send" class="primary" type="button">إرسال</button>
+        <button id="vp-send" class="send-btn" type="button" title="إرسال"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H3"/><path d="M10 5l-7 7 7 7"/></svg></button>
       </div>
       <form id="send-form">
-        <button id="sticker-btn" class="ghost" type="button" title="ملصقات">☺</button>
-        <label id="attach-btn" class="ghost filebtn" title="صورة">📎<input id="img-file" type="file" accept="image/*" hidden></label>
+        <button id="sticker-btn" class="cbtn" type="button" title="ملصقات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8"/><line x1="9" y1="9.3" x2="9" y2="9.4"/><line x1="15" y1="9.3" x2="15" y2="9.4"/></svg></button>
+        <label id="attach-btn" class="cbtn filebtn" title="صورة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.4l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.67 3.67 0 0 1 5.2 5.2l-8.5 8.5a1.83 1.83 0 0 1-2.6-2.6l7.8-7.8"/></svg><input id="img-file" type="file" accept="image/*" hidden></label>
         <input id="msg-input" placeholder="اكتب رسالة" autocomplete="off">
-        <label id="voice-file-btn" class="ghost filebtn hidden" title="سجّل من تطبيق الصوت">🎙️<input id="voice-file" type="file" accept="audio/*" capture hidden></label>
-        <button id="mic-btn" class="ghost" type="button" title="رسالة صوتية">🎤</button>
-        <button id="send-btn" class="primary" type="submit">إرسال</button>
+        <label id="voice-file-btn" class="cbtn mic filebtn hidden" title="سجّل من تطبيق الصوت"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="18" x2="12" y2="21.5"/></svg><input id="voice-file" type="file" accept="audio/*" capture hidden></label>
+        <button id="mic-btn" class="cbtn mic" type="button" title="رسالة صوتية"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="18" x2="12" y2="21.5"/></svg></button>
+        <button id="send-btn" class="send-btn" type="submit" title="إرسال"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H3"/><path d="M10 5l-7 7 7 7"/></svg></button>
       </form>
     </div>
   </main>
