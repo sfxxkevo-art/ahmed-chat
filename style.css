@@ -244,3 +244,25 @@ html[data-theme=dark] .screen{background:rgba(5,9,20,.6)}
   #app.in-chat #main{display:flex}
   #back{display:block}
 }
+
+/* ---------- motion (HyperOS-style transitions) ---------- */
+@keyframes chatIn{from{transform:translateX(-7%);opacity:0}to{transform:none;opacity:1}}
+@keyframes chatOut{to{transform:translateX(-7%);opacity:0}}
+@keyframes paneIn{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
+@keyframes msgIn{from{transform:scale(.94) translateY(5px);opacity:0}to{transform:none;opacity:1}}
+@keyframes modalIn{from{transform:scale(.92) translateY(10px);opacity:0}to{transform:none;opacity:1}}
+@keyframes barUp{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}
+.pane-in{animation:paneIn .24s cubic-bezier(.2,.8,.25,1)}
+.m{animation:msgIn .18s ease-out}
+#rec-bar,#voice-prev,#sticker-panel{animation:barUp .2s cubic-bezier(.2,.8,.25,1)}
+#modal-card{animation:modalIn .22s cubic-bezier(.2,.9,.3,1.05)}
+#bbar button,.cbtn,.send-btn,.fab{transition:transform .12s ease}
+#bbar button:active,.cbtn:active,.send-btn:active,.fab:active{transform:scale(.88)}
+.cbtn.stop{color:#e5484d;background:rgba(229,72,77,.12);border-color:rgba(229,72,77,.35)}
+@media(max-width:700px){
+  #app.in-chat #main{animation:chatIn .28s cubic-bezier(.2,.85,.25,1)}
+  #app.in-chat.chat-exit #main{animation:chatOut .2s ease-in forwards}
+}
+@media(min-width:701px){
+  #main.chat-flip #chat{animation:paneIn .24s cubic-bezier(.2,.8,.25,1)}
+}
