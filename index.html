@@ -25,10 +25,12 @@
     </div>
     <form id="auth-form">
       <input id="f-name" placeholder="الاسم اللي يظهر للناس" autocomplete="nickname" class="hidden">
+      <input id="f-invite" placeholder="كود الدعوة" autocomplete="off" autocapitalize="characters" dir="ltr" class="hidden">
       <input id="f-user" placeholder="اسم المستخدم (إنجليزي، أرقام، _)" autocomplete="username" autocapitalize="none" dir="ltr">
       <input id="f-pass" type="password" placeholder="كلمة السر (٦ أحرف على الأقل)" autocomplete="current-password" dir="ltr">
       <button id="auth-submit" class="primary wide" type="submit">دخول</button>
       <p id="auth-err" class="err"></p>
+      <button id="forgot" class="ghost wide" type="button">نسيت كلمة السر؟</button>
     </form>
   </div>
 </div>
@@ -37,7 +39,7 @@
   <aside id="side">
     <header>
       <div><b id="me-name" class="engrave"></b><small id="me-user"></small></div>
-      <button id="logout" class="ghost" type="button">خروج</button>
+      <span><button id="settings" class="ghost" type="button" title="الإعدادات">⚙️</button><button id="logout" class="ghost" type="button">خروج</button></span>
     </header>
     <nav class="tabs">
       <button id="nav-chats" class="active" type="button">المحادثات</button>
@@ -71,7 +73,13 @@
           <b id="chat-title" class="engrave"></b>
           <small id="chat-status"></small>
         </div>
+        <button id="search-btn" class="ghost" type="button" title="بحث">🔍</button>
+        <button id="conv-menu" class="ghost" type="button" title="خيارات">⋮</button>
       </header>
+      <div id="search-bar" class="hidden">
+        <div class="row"><input id="search-input" placeholder="ابحث بالرسائل"><button id="search-close" class="ghost" type="button">✕</button></div>
+        <ul id="search-results" class="list"></ul>
+      </div>
       <div id="msgs"></div>
       <div id="typing"></div>
       <div id="reply-bar" class="hidden">
