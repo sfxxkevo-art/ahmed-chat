@@ -7,9 +7,11 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="deco" aria-hidden="true"></div>
+
 <div id="auth" class="screen hidden">
   <div class="card">
-    <h1>دردشة</h1>
+    <h1 class="engrave">دردشة</h1>
     <p class="sub">سجّل حساب وكلّم أصحابك</p>
     <div class="tabs">
       <button id="tab-login" class="active" type="button">دخول</button>
@@ -19,7 +21,7 @@
       <input id="f-name" placeholder="الاسم اللي يظهر للناس" autocomplete="nickname" class="hidden">
       <input id="f-user" placeholder="اسم المستخدم (إنجليزي، أرقام، _)" autocomplete="username" autocapitalize="none" dir="ltr">
       <input id="f-pass" type="password" placeholder="كلمة السر (٦ أحرف على الأقل)" autocomplete="current-password" dir="ltr">
-      <button id="auth-submit" class="primary" type="submit">دخول</button>
+      <button id="auth-submit" class="primary wide" type="submit">دخول</button>
       <p id="auth-err" class="err"></p>
     </form>
   </div>
@@ -28,7 +30,7 @@
 <div id="app" class="hidden">
   <aside id="side">
     <header>
-      <div><b id="me-name"></b><small id="me-user"></small></div>
+      <div><b id="me-name" class="engrave"></b><small id="me-user"></small></div>
       <button id="logout" class="ghost" type="button">خروج</button>
     </header>
     <nav class="tabs">
@@ -57,12 +59,30 @@
   <main id="main">
     <div id="placeholder" class="empty">اختار محادثة</div>
     <div id="chat" class="hidden">
-      <header>
+      <header id="chat-head">
         <button id="back" class="ghost" type="button">‹ رجوع</button>
-        <b id="chat-title"></b>
+        <div id="chat-info" class="grow">
+          <b id="chat-title" class="engrave"></b>
+          <small id="chat-status"></small>
+        </div>
       </header>
       <div id="msgs"></div>
+      <div id="typing"></div>
+      <div id="reply-bar" class="hidden">
+        <div class="grow"><b id="reply-who"></b><span id="reply-text"></span></div>
+        <button id="reply-cancel" class="ghost" type="button">✕</button>
+      </div>
+      <div id="sticker-panel" class="hidden">
+        <div id="sticker-grid"></div>
+        <div class="row">
+          <label class="primary filebtn">+ ملصق جديد
+            <input id="sticker-file" type="file" accept="image/*,video/*" hidden>
+          </label>
+          <small id="sticker-msg" class="err"></small>
+        </div>
+      </div>
       <form id="send-form">
+        <button id="sticker-btn" class="ghost" type="button" title="ملصقات">☺</button>
         <input id="msg-input" placeholder="اكتب رسالة" autocomplete="off">
         <button class="primary" type="submit">إرسال</button>
       </form>
@@ -70,18 +90,7 @@
   </main>
 </div>
 
-<div id="modal" class="screen hidden">
-  <div class="card">
-    <h2>مجموعة جديدة</h2>
-    <input id="g-name" placeholder="اسم المجموعة">
-    <ul id="g-friends" class="list"></ul>
-    <p id="g-err" class="err"></p>
-    <div class="row">
-      <button id="g-cancel" class="ghost" type="button">إلغاء</button>
-      <button id="g-create" class="primary" type="button">إنشاء</button>
-    </div>
-  </div>
-</div>
+<div id="modal" class="screen hidden"><div class="card" id="modal-card"></div></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>
