@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+import { SUPABASE_URL, SUPABASE_KEY, VAPID_PUBLIC, PUSH } from "./config.js";
+const IN_APP = location.hostname === "localhost";   // bundled Android app
 import { makeSticker } from "./stickers.js";
 import { decorate } from "./deco.js";
 import { compressImage, Recorder, baseMime, extOf, MAX_VOICE_SECS, voiceErrorText } from "./media.js";
@@ -144,6 +145,7 @@ async function boot(user) {
   $("placeholder").classList.remove("hidden");
   await Promise.all([loadFriends(), loadConvs()]);
   startLive();
+  resyncPush();
   if (pendingRecovery) { pendingRecovery = false; showNewRecovery(true); }
 }
 
@@ -192,6 +194,38 @@ $("forgot").onclick = () => {
     el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), go));
 };
 
+
+// ---------- push notifications ----------
+const pushOK = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const b64u8 = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+async function pushSub() {
+  if (!pushOK()) return null;
+  const reg = await navigator.serviceWorker.getRegistration("sw.js") || await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function enablePush() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") return "denied";
+  const reg = await navigator.serviceWorker.register("sw.js");
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u8(VAPID_PUBLIC) });
+  const j = sub.toJSON();
+  const { error } = await sb.rpc("save_push", { ep: j.endpoint, p: j.keys.p256dh, a: j.keys.auth });
+  return error ? "error" : "ok";
+}
+async function disablePush() {
+  const sub = await pushSub();
+  if (sub) { await sb.rpc("remove_push", { ep: sub.endpoint }); await sub.unsubscribe(); }
+}
+async function resyncPush() {   // keep the saved subscription tied to whoever is signed in on this device
+  try {
+    if (!pushOK() || Notification.permission !== "granted") return;
+    const sub = await pushSub();
+    if (sub) { const j = sub.toJSON(); await sb.rpc("save_push", { ep: j.endpoint, p: j.keys.p256dh, a: j.keys.auth }); }
+  } catch {}
+}
+
 // ---------- settings + invites (admin) ----------
 $("settings").onclick = () => {
   const dark = document.documentElement.dataset.theme === "dark";
@@ -206,19 +240,37 @@ $("settings").onclick = () => {
     ab.onclick = showInvites;
     parts.push(el("div", { className: "sheet" }, ab));
   }
+  if (PUSH) addPushControls(parts);
   parts.push(el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
   openModal(...parts);
 };
+function addPushControls(parts) {
+  const nb = el("button", { textContent: "🔔 الإشعارات" });
+  const nmsg = el("p", { className: "sub" });
+  if (!pushOK()) { nb.disabled = true; nmsg.textContent = IN_APP ? "إشعارات تطبيق الأندرويد تحتاج إعداد Firebase (مش مفعّلة بعد)." : "المتصفح هاد ما بيدعم الإشعارات. افتح الموقع بكروم (أندرويد) أو Safari بعد «إضافة للشاشة الرئيسية» (آيفون) وفعّلها من هناك."; }
+  else pushSub().then((s) => { nb.textContent = s && Notification.permission === "granted" ? "🔕 إيقاف الإشعارات على هالجهاز" : "🔔 تفعيل الإشعارات على هالجهاز"; nb.dataset.on = s && Notification.permission === "granted" ? "1" : ""; });
+  nb.onclick = async () => {
+    nb.disabled = true;
+    if (nb.dataset.on) { await disablePush(); nb.dataset.on = ""; nb.textContent = "🔔 تفعيل الإشعارات على هالجهاز"; nmsg.textContent = "انوقفت"; }
+    else {
+      const r = await enablePush();
+      if (r === "ok") { nb.dataset.on = "1"; nb.textContent = "🔕 إيقاف الإشعارات على هالجهاز"; nmsg.textContent = "اشتغلت. بتوصلك إشعارات لما التطبيق يكون مسكّر."; }
+      else nmsg.textContent = r === "denied" ? "انرفض الإذن. فعّله من إعدادات المتصفح." : "ما زبطت، جرب بعدين.";
+    }
+    nb.disabled = false;
+  };
+  parts.push(el("div", { className: "sheet" }, nb), nmsg);
+}
 async function showInvites() {
   const { data, error } = await sb.rpc("list_invites");
   const ul = el("ul", { className: "list" });
   (data || []).forEach((i) => {
     const state = i.revoked ? "ملغي" : i.uses >= i.max_uses ? "مستخدم" : `${i.uses}/${i.max_uses}`;
-    const link = location.origin + location.pathname + "#invite=" + i.code;
+    const link = IN_APP ? i.code : location.origin + location.pathname + "#invite=" + i.code;
     const row = el("li", {}, el("span", {}, el("b", { textContent: i.code }), el("small", { textContent: state + (i.note ? " · " + i.note : "") })));
     const acts = el("span", {});
     if (!i.revoked && i.uses < i.max_uses) {
-      acts.append(el("button", { textContent: "رابط", onclick: async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = "اننسخ"; } catch { prompt("انسخ الرابط", link); } } }), " ",
+      acts.append(el("button", { textContent: IN_APP ? "نسخ الكود" : "رابط", onclick: async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = "اننسخ"; } catch { prompt("انسخ الرابط", link); } } }), " ",
         el("button", { className: "danger", textContent: "إلغاء", onclick: async () => { await sb.rpc("revoke_invite", { icode: i.code }); showInvites(); } }));
     }
     row.append(acts); ul.append(row);
