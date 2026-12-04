@@ -2,11 +2,17 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { makeSticker } from "./stickers.js";
 import { decorate } from "./deco.js";
+import { compressImage, Recorder, baseMime, extOf, MAX_VOICE_SECS } from "./media.js";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = (id) => document.getElementById(id);
 const DOMAIN = "@chatapp.example.com";
-const ONLINE_MS = 90000;
+const ONLINE_MS = 70000;
+let skew = 0;                    // server time minus device time, so a wrong phone clock cannot break presence
+let summary = {};                // conversation id -> {unread, last_at, last_id}
+let otherRead = 0;               // last message id the other person has read (direct chats)
+const lastMarked = {};
+let presenceBound = false, lastBeat = 0;
 
 let me = null, mode = "login";
 let convs = [], profiles = {}, friends = [], rels = [];
@@ -25,11 +31,12 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 const fmt = (d) => new Date(d).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" });
-const isOnline = (p) => p && p.last_seen && Date.now() - new Date(p.last_seen).getTime() < ONLINE_MS;
+const nowMs = () => Date.now() + skew;
+const isOnline = (p) => p && p.last_seen && nowMs() - new Date(p.last_seen).getTime() < ONLINE_MS;
 function statusText(p) {
   if (!p || !p.last_seen) return "";
   if (isOnline(p)) return "متصل الآن";
-  const d = new Date(p.last_seen), now = new Date();
+  const d = new Date(p.last_seen), now = new Date(nowMs());
   const same = d.toDateString() === now.toDateString();
   const y = new Date(now.getTime() - 864e5).toDateString() === d.toDateString();
   const day = same ? "اليوم" : y ? "أمس" : d.toLocaleDateString("ar", { day: "numeric", month: "short" });
@@ -100,7 +107,8 @@ sb.auth.onAuthStateChange((_ev, session) => {
 });
 
 function showAuth() {
-  me = null; current = null;
+  me = null; current = null; summary = {}; els.clear();
+  Object.keys(lastMarked).forEach((k) => delete lastMarked[k]);
   stopLive();
   $("app").classList.add("hidden");
   $("auth").classList.remove("hidden");
@@ -161,6 +169,9 @@ async function loadFriends() {
   const badge = $("badge");
   badge.textContent = incoming.length; badge.classList.toggle("hidden", !incoming.length);
 
+  renderFriendList();
+}
+function renderFriendList() {
   const fl = $("friend-list"); fl.replaceChildren();
   friends.forEach((p) => {
     const li = el("li", { className: "click" },
@@ -228,10 +239,19 @@ async function showProfile(uid) {
 }
 
 // ---------- conversations ----------
+async function loadSummary() {
+  const { data } = await sb.rpc("unread_summary");
+  summary = {};
+  (data || []).forEach((r) => (summary[r.conversation_id] = { unread: Number(r.unread) || 0, last_at: r.last_at, last_id: r.last_id }));
+}
+function sortConvs() {
+  const t = (c) => new Date((summary[c.id] && summary[c.id].last_at) || c.created_at).getTime();
+  convs.sort((x, y) => t(y) - t(x));
+}
 async function loadConvs() {
   if (!me) return;
-  const { data: cs } = await sb.from("conversations").select("*").order("created_at", { ascending: false });
-  const { data: ms } = await sb.from("members").select("*");
+  const [{ data: cs }, { data: ms }] = await Promise.all([sb.from("conversations").select("*"), sb.from("members").select("*")]);
+  await loadSummary();
   const byConv = {};
   (ms || []).forEach((m) => (byConv[m.conversation_id] ||= []).push(m.user_id));
   await cacheProfiles(Object.values(byConv).flat().filter((id) => !profiles[id]));
@@ -239,18 +259,49 @@ async function loadConvs() {
     const others = (byConv[c.id] || []).filter((id) => id !== me.id).map((id) => profiles[id]).filter(Boolean);
     return { ...c, members: byConv[c.id] || [], other: others[0], title: c.kind === "group" ? c.name : (others[0]?.display_name || "محادثة") };
   });
+  sortConvs();
   renderConvs();
   if (current) updateHeader();
+}
+// cheap refresh used every few seconds: new messages move chats to the top and bump unread counts
+async function refreshSummary() {
+  if (!me) return;
+  await loadSummary();
+  sortConvs();
+  renderConvs();
+}
+// presence: re-read everyone I can see, so "online" and "last seen" never go stale
+async function refreshProfiles() {
+  if (!me) return;
+  const ids = new Set(friends.map((p) => p.id));
+  convs.forEach((c) => c.members.forEach((id) => ids.add(id)));
+  ids.delete(me.id);
+  if (!ids.size) return;
+  const { data } = await sb.from("profiles").select("*").in("id", [...ids]);
+  (data || []).forEach((p) => (profiles[p.id] = p));
+  friends = friends.map((f) => profiles[f.id] || f);
+  convs.forEach((c) => { const o = c.members.filter((id) => id !== me.id).map((id) => profiles[id]).filter(Boolean); c.other = o[0]; });
+  renderConvs(); renderFriendList();
+  if (current) updateHeader(false);
+}
+const unreadOf = (c) => (c.id === current ? 0 : (summary[c.id]?.unread || 0));
+function updateTitleBadge() {
+  const n = convs.reduce((a, c) => a + unreadOf(c), 0);
+  document.title = (n ? `(${n}) ` : "") + "دردشة";
 }
 function renderConvs() {
   const ul = $("chat-list"); ul.replaceChildren();
   convs.forEach((c) => {
-    const li = el("li", { className: "click" + (c.id === current ? " sel" : "") },
-      el("span", {}, (c.kind === "group" ? "👥 " : ""), c.title));
+    const u = unreadOf(c);
+    const dot = c.kind !== "group" ? el("span", { className: "dot" + (isOnline(c.other) ? " on" : "") }) : "";
+    const li = el("li", { className: "click" + (c.id === current ? " sel" : "") + (u ? " has-unread" : "") },
+      el("span", {}, (c.kind === "group" ? "👥 " : ""), dot, c.title));
+    if (u) li.append(el("span", { className: "unread", textContent: u > 99 ? "99+" : String(u) }));
     li.onclick = () => openConv(c.id);
     ul.append(li);
   });
   $("chats-empty").classList.toggle("hidden", convs.length > 0);
+  updateTitleBadge();
 }
 async function openDirect(uid) {
   const { data, error } = await sb.rpc("start_direct", { other: uid });
@@ -261,12 +312,14 @@ async function openDirect(uid) {
 }
 
 function curConv() { return convs.find((x) => x.id === current); }
-async function updateHeader() {
+async function updateHeader(fetchFresh = true) {
   const c = curConv(); if (!c) return;
   $("chat-title").textContent = c.title;
   const ids = c.members.filter((id) => id !== me.id);
-  const { data } = await sb.from("profiles").select("*").in("id", ids);
-  (data || []).forEach((p) => (profiles[p.id] = p));
+  if (fetchFresh) {
+    const { data } = await sb.from("profiles").select("*").in("id", ids);
+    (data || []).forEach((p) => (profiles[p.id] = p));
+  }
   if (c.kind === "group") {
     const on = ids.filter((id) => isOnline(profiles[id])).length;
     $("chat-status").textContent = `${c.members.length} أعضاء` + (on ? ` · ${on} متصل` : "");
@@ -324,18 +377,21 @@ async function openConv(id) {
   $("msgs").replaceChildren();
   $("typing").textContent = "";
   $("sticker-panel").classList.add("hidden");
+  cancelVoice();
   setReply(null);
   msgCache.clear();
   lastId = 0;
+  otherRead = 0;
   renderConvs();
   updateHeader();
   joinTyping(id);
   await fetchMsgs();
   $("msg-input").focus();
 }
-$("back").onclick = () => { $("app").classList.remove("in-chat"); current = null; leaveTyping(); renderConvs(); };
+$("back").onclick = () => { cancelVoice(); $("app").classList.remove("in-chat"); current = null; leaveTyping(); renderConvs(); };
 
 // ---------- messages ----------
+const els = new Map();           // message id -> bubble element
 async function fetchMsgs() {
   if (!current) return;
   const cid = current;
@@ -349,29 +405,66 @@ async function fetchMsgs() {
     (refs || []).forEach((m) => msgCache.set(m.id, m));
   }
   for (const m of data) { await addMsg(m); clearTyping(m.sender_id); }
+  await syncDeleted(cid);
+  await syncReads(cid);
+  markRead(cid);
+}
+// messages deleted by their sender disappear for everyone
+async function syncDeleted(cid) {
+  const { data } = await sb.from("messages").select("id,deleted_at").eq("conversation_id", cid).not("deleted_at", "is", null).order("id", { ascending: false }).limit(60);
+  if (cid !== current || !data) return;
+  for (const r of data) {
+    const m = msgCache.get(r.id);
+    if (m && !m.deleted_at) {
+      Object.assign(m, { deleted_at: r.deleted_at, body: "", sticker_path: null, media_path: null });
+      const old = els.get(m.id);
+      if (old) { const nb = buildBubble(m); old.replaceWith(nb); els.set(m.id, nb); }
+    }
+  }
+}
+async function syncReads(cid) {
+  const c = curConv();
+  if (!c || c.kind === "group") return;
+  const { data } = await sb.from("reads").select("user_id,last_read_id").eq("conversation_id", cid);
+  const o = (data || []).find((r) => r.user_id !== me.id);
+  if (o) { otherRead = Number(o.last_read_id); updateTicks(); }
+}
+function updateTicks() {
+  document.querySelectorAll("#msgs .tick").forEach((t) => {
+    const seen = Number(t.dataset.id) <= otherRead;
+    t.textContent = seen ? "✓✓" : "✓";
+    t.classList.toggle("seen", seen);
+  });
+}
+async function markRead(cid) {
+  if (cid !== current || !lastId || document.visibilityState !== "visible") return;
+  if ((lastMarked[cid] || 0) >= lastId) return;
+  lastMarked[cid] = lastId;
+  await sb.rpc("mark_read", { cid, mid: lastId });
+  if (summary[cid]) summary[cid].unread = 0;
+  renderConvs();
 }
 
-async function signedUrl(path) {
-  const c = urlCache.get(path);
+async function signedUrl(path, bucket = "stickers") {
+  const key = bucket + "/" + path;
+  const c = urlCache.get(key);
   if (c && c.exp > Date.now()) return c.url;
-  const { data } = await sb.storage.from("stickers").createSignedUrl(path, 3600);
+  const { data } = await sb.storage.from(bucket).createSignedUrl(path, 3600);
   if (!data) return "";
-  urlCache.set(path, { url: data.signedUrl, exp: Date.now() + 3000 * 1000 });
+  urlCache.set(key, { url: data.signedUrl, exp: Date.now() + 3000 * 1000 });
   return data.signedUrl;
 }
 
-const snippet = (m) => (m ? (m.kind === "sticker" ? "🏷️ ملصق" : m.body) : "رسالة محذوفة");
+const snippet = (m) => (!m || m.deleted_at) ? "رسالة محذوفة" : m.kind === "sticker" ? "🏷️ ملصق" : m.kind === "image" ? "🖼️ صورة" + (m.body ? " " + m.body : "") : m.kind === "voice" ? "🎤 رسالة صوتية" : m.body;
 
-async function addMsg(m) {
-  if (m.id <= lastId) return;
-  lastId = m.id;
-  const box = $("msgs");
+function buildBubble(m) {
   const mine = m.sender_id === me.id;
   const c = curConv();
-  const sticker = m.kind === "sticker";
-  const bubble = el("div", { className: "m" + (mine ? " mine" : "") + (sticker ? " stk" : ""), id: "m-" + m.id });
+  const kind = m.deleted_at ? "deleted" : m.kind;
+  const cls = "m" + (mine ? " mine" : "") + (kind === "sticker" ? " stk" : kind === "image" ? " img" : kind === "deleted" ? " deleted" : "");
+  const bubble = el("div", { className: cls, id: "m-" + m.id });
   if (!mine && c && c.kind === "group") bubble.append(el("span", { className: "who", textContent: profiles[m.sender_id]?.display_name || "؟" }));
-  if (m.reply_to) {
+  if (m.reply_to && kind !== "deleted") {
     const ref = msgCache.get(m.reply_to);
     const q = el("div", { className: "quote" }, el("b", { textContent: ref ? (ref.sender_id === me.id ? "أنت" : profiles[ref.sender_id]?.display_name || "؟") : "" }), el("span", { textContent: snippet(ref) }));
     q.onclick = (e) => {
@@ -381,24 +474,63 @@ async function addMsg(m) {
     };
     bubble.append(q);
   }
-  if (sticker) {
+  if (kind === "deleted") bubble.append(document.createTextNode("🚫 تم حذف هذه الرسالة"));
+  else if (kind === "sticker") {
     const img = el("img", { alt: "ملصق" });
     signedUrl(m.sticker_path).then((u) => { img.src = u; });
     bubble.append(img);
+  } else if (kind === "image") {
+    const img = el("img", { alt: "صورة", className: "pic" });
+    signedUrl(m.media_path, "media").then((u) => { img.src = u; });
+    img.onclick = (e) => { e.stopPropagation(); $("lightbox").querySelector("img").src = img.src; $("lightbox").classList.remove("hidden"); };
+    bubble.append(img);
+    if (m.body) bubble.append(el("div", { textContent: m.body }));
+  } else if (kind === "voice") {
+    const a = el("audio", { controls: true, preload: "none" });
+    signedUrl(m.media_path, "media").then((u) => { a.src = u; });
+    a.onclick = (e) => e.stopPropagation();
+    bubble.append(a);
   } else bubble.append(document.createTextNode(m.body));
-  bubble.append(el("span", { className: "t", textContent: fmt(m.created_at) }));
-  bubble.onclick = () => messageMenu(m);
+  const t = el("span", { className: "t", textContent: fmt(m.created_at) });
+  if (mine && c && c.kind !== "group" && kind !== "deleted") { const k = el("span", { className: "tick", textContent: "✓" }); k.dataset.id = String(m.id); t.append(k); }
+  bubble.append(t);
+  if (kind !== "deleted") bubble.onclick = () => messageMenu(msgCache.get(m.id) || m);
+  return bubble;
+}
+
+async function addMsg(m) {
+  if (m.id <= lastId) return;
+  lastId = m.id;
+  const box = $("msgs");
+  const bubble = buildBubble(m);
+  els.set(m.id, bubble);
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   box.append(bubble);
-  if (near || mine) box.scrollTop = box.scrollHeight;
+  if (near || m.sender_id === me.id) box.scrollTop = box.scrollHeight;
+  updateTicks();
 }
 
 function messageMenu(m) {
-  openModal(
-    el("div", { className: "quote" }, el("span", { textContent: snippet(m) })),
-    el("div", { className: "sheet" },
-      el("button", { className: "primary", textContent: "رد", onclick: () => { closeModal(); setReply(m); } }),
-      el("button", { textContent: "إلغاء", onclick: closeModal })));
+  if (!m || m.deleted_at) return;
+  const mine = m.sender_id === me.id;
+  const btns = [el("button", { className: "primary", textContent: "رد", onclick: () => { closeModal(); setReply(m); } })];
+  if (m.kind === "text") btns.push(el("button", { textContent: "نسخ", onclick: async () => { try { await navigator.clipboard.writeText(m.body); } catch {} closeModal(); } }));
+  if (mine) {
+    const del = el("button", { className: "danger", textContent: "حذف للجميع" });
+    let armed = false;
+    del.onclick = async () => {
+      if (!armed) { armed = true; del.textContent = "تأكيد الحذف؟ ما فيه رجعة"; return; }
+      del.disabled = true;
+      const { data, error } = await sb.rpc("delete_message", { mid: m.id });
+      if (error) { alert("ما انحذفت الرسالة"); closeModal(); return; }
+      if (data) await sb.storage.from("media").remove([data]);
+      closeModal();
+      await syncDeleted(current);
+    };
+    btns.push(del);
+  }
+  btns.push(el("button", { textContent: "إلغاء", onclick: closeModal }));
+  openModal(el("div", { className: "quote" }, el("span", { textContent: snippet(m) })), el("div", { className: "sheet" }, ...btns));
 }
 function setReply(m) {
   replyTo = m;
@@ -410,13 +542,15 @@ function setReply(m) {
   }
 }
 $("reply-cancel").onclick = () => setReply(null);
+$("lightbox").onclick = () => { $("lightbox").classList.add("hidden"); $("lightbox").querySelector("img").src = ""; };
 
 async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
   const { error } = await sb.from("messages").insert(row);
   if (error) { alert("ما انرسلت الرسالة"); return false; }
   setReply(null);
-  fetchMsgs();
+  await fetchMsgs();
+  refreshSummary();
   return true;
 }
 $("send-form").onsubmit = async (e) => {
@@ -425,6 +559,83 @@ $("send-form").onsubmit = async (e) => {
   if (!body || !current) return;
   $("msg-input").value = "";
   if (!(await insertMessage({ body, kind: "text" }))) $("msg-input").value = body;
+};
+
+// ---------- images ----------
+function mediaPath(ext) { return `${current}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`; }
+$("img-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file || !current) return;
+  let blob;
+  try { blob = await compressImage(file); }
+  catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة كثير" : ex.message === "too_big" ? "ما قدرت أصغّر الصورة" : "هذا مش ملف صورة"); return; }
+  const url = URL.createObjectURL(blob);
+  const cap = el("input", { placeholder: "تعليق (اختياري)", maxLength: 500 });
+  const err = el("p", { className: "err" });
+  const send = el("button", { className: "primary", textContent: "إرسال" });
+  const cancel = el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } });
+  send.onclick = async () => {
+    send.disabled = true; err.textContent = "";
+    const path = mediaPath("jpg");
+    const up = await sb.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
+    if (up.error) { err.textContent = "ما انرفعت الصورة"; send.disabled = false; return; }
+    const ok = await insertMessage({ kind: "image", media_path: path, body: cap.value.trim() });
+    if (!ok) { await sb.storage.from("media").remove([path]); send.disabled = false; return; }
+    URL.revokeObjectURL(url); closeModal();
+  };
+  openModal(el("img", { src: url, className: "prev-img" }), cap, err, el("div", { className: "sheet" }, send, cancel));
+};
+
+// ---------- voice messages ----------
+let recorder = null, voice = null;
+function voiceUI(state) {   // idle | rec | prev
+  $("rec-bar").classList.toggle("hidden", state !== "rec");
+  $("voice-prev").classList.toggle("hidden", state !== "prev");
+  $("send-form").classList.toggle("hidden", state !== "idle");
+}
+function cancelVoice() {
+  if (recorder) { recorder.cancel(); recorder = null; }
+  if (voice) { URL.revokeObjectURL(voice.url); voice = null; }
+  voiceUI("idle");
+}
+$("mic-btn").onclick = async () => {
+  if (!current || recorder) return;
+  recorder = new Recorder();
+  try {
+    await recorder.start((s) => { $("rec-time").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); });
+  } catch (ex) {
+    recorder = null;
+    alert(ex.message === "unsupported" ? "المتصفح ما بيدعم التسجيل" : "ما قدرت أستخدم المايك. تأكد من الإذن.");
+    return;
+  }
+  recorder.onMax = () => $("rec-stop").onclick();
+  $("rec-time").textContent = "0:00";
+  voiceUI("rec");
+};
+$("rec-cancel").onclick = cancelVoice;
+$("rec-stop").onclick = async () => {
+  if (!recorder) return;
+  const r = recorder; recorder = null;
+  const out = await r.stop();
+  if (!out || !out.blob.size) { voiceUI("idle"); return; }
+  voice = { ...out, url: URL.createObjectURL(out.blob) };
+  $("vp-audio").src = voice.url;
+  voiceUI("prev");
+};
+$("vp-cancel").onclick = cancelVoice;
+$("vp-send").onclick = async () => {
+  if (!voice || !current) return;
+  const v = voice;
+  $("vp-send").disabled = true;
+  const type = baseMime(v.mime);
+  const path = mediaPath(extOf(type));
+  const up = await sb.storage.from("media").upload(path, v.blob, { contentType: type });
+  if (up.error) { alert("ما انرفع التسجيل"); $("vp-send").disabled = false; return; }
+  const ok = await insertMessage({ kind: "voice", media_path: path, body: String(v.secs) });
+  $("vp-send").disabled = false;
+  if (!ok) { await sb.storage.from("media").remove([path]); return; }
+  cancelVoice();
 };
 
 // ---------- typing indicator (realtime broadcast, nothing stored) ----------
@@ -534,19 +745,32 @@ $("new-group").onclick = () => {
 };
 
 // ---------- live updates + presence ----------
+async function beat() {
+  if (!me || document.visibilityState !== "visible") return;
+  lastBeat = Date.now();
+  const { data } = await sb.rpc("touch");
+  if (data) { skew = new Date(data).getTime() - Date.now(); me.last_seen = data; }
+}
 function startLive() {
   stopLive();
   channel = sb.channel("live-" + me.id)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) fetchMsgs(); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) fetchMsgs(); refreshSummary(); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) syncDeleted(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => loadFriends())
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "members" }, () => loadConvs())
     .subscribe();
-  const beat = () => { if (document.visibilityState === "visible") sb.rpc("touch"); };
   beat();
-  timers.push(setInterval(beat, 30000));
+  timers.push(setInterval(beat, 25000));
   timers.push(setInterval(fetchMsgs, 3000));
-  timers.push(setInterval(() => { loadConvs(); loadFriends(); }, 15000));
-  document.addEventListener("visibilitychange", beat);
+  timers.push(setInterval(refreshSummary, 5000));
+  timers.push(setInterval(refreshProfiles, 12000));
+  timers.push(setInterval(() => { loadConvs(); loadFriends(); }, 30000));
+  if (!presenceBound) {
+    presenceBound = true;
+    const wake = () => { if (me && Date.now() - lastBeat > 8000) { beat(); refreshProfiles(); } };
+    document.addEventListener("visibilitychange", () => { wake(); if (document.visibilityState === "visible") markRead(current); });
+    ["focus", "pageshow", "online", "pointerdown", "keydown"].forEach((ev) => window.addEventListener(ev, wake, { passive: true }));
+  }
 }
 function stopLive() {
   if (channel) { sb.removeChannel(channel); channel = null; }
