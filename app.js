@@ -21,6 +21,7 @@ let pollsCache = {}, votesCache = {}; // message id -> poll options / {userId: o
 let drafts = {};
 try { drafts = JSON.parse(localStorage.getItem("chatra_drafts") || "{}") || {}; } catch { drafts = {}; }
 function saveDrafts() { try { localStorage.setItem("chatra_drafts", JSON.stringify(drafts)); } catch {} }
+let sdT = 0; function saveDraftsSoon() { clearTimeout(sdT); sdT = setTimeout(saveDrafts, 600); }
 let presenceBound = false, lastBeat = 0;
 
 let me = null, mode = "login";
@@ -46,6 +47,7 @@ const ICONS = {
   check2: '<svg viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5L7 17l9-9.5"/><path d="M11.5 15.5l1.5 1.5 9.5-9.5"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
+ICONS.reply = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L4 12l5 5"/><path d="M4 12h9a7 7 0 0 1 7 7"/></svg>';
 const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 (function splash() {
   const sp = document.getElementById("splash");
@@ -433,6 +435,7 @@ function renderSettings() {
   // الإشعارات
   const notif = scard("الإشعارات",
     srow("صوت التنبيه داخل التطبيق", "نغمة خفيفة عند وصول رسالة والتطبيق مفتوح", swtch(settings.sound, (v) => { settings.sound = v; saveSettings(); })));
+  if (IN_APP && BAT()) addBatteryControls(notif);
   if (IN_APP && LN()) addLocalNotifControls(notif);
   else if (PUSH) addPushControls(notif);
   else notif.append(el("small", { className: "sub", textContent: "إشعارات الخلفية (عند إغلاق التطبيق) غير مفعّلة هنا بعد." }));
@@ -594,7 +597,7 @@ function nav(tab) {
     const p = $("pane-" + t);
     const show = t === tab;
     p.classList.toggle("hidden", !show);
-    if (show) { p.classList.remove("pane-in"); void p.offsetWidth; p.classList.add("pane-in"); }
+    if (show) { p.classList.remove("pane-in"); void p.offsetWidth; p.classList.add("pane-in"); clearTimeout(p._pt); p._pt = setTimeout(() => p.classList.remove("pane-in"), 700); }
   });
   document.querySelectorAll("#bbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   if (tab === "friends") { renderFriendList(); loadFriends(); }
@@ -864,9 +867,16 @@ function convVisible(c) {
   if (chatQuery && !c.title.includes(chatQuery)) return false;
   return true;
 }
+let convSig = "";
 function renderConvs() {
-  const ul = $("chat-list"); ul.replaceChildren();
+  const ul = $("chat-list");
   const vis = convs.filter(convVisible);
+  const sig = JSON.stringify([chipFilter, current, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
+  if (sig === convSig && ul.children.length === vis.length) { updateTitleBadge(); return; }
+  convSig = sig;
+  const sc = ul.closest("section") || ul.parentElement;
+  const st = sc ? sc.scrollTop : 0;
+  ul.replaceChildren();
   vis.forEach((c) => {
     const u = unreadOf(c);
     const s = summary[c.id];
@@ -892,6 +902,7 @@ function renderConvs() {
   });
   const emp = $("chats-empty");
   emp.classList.toggle("hidden", vis.length > 0);
+  if (sc) sc.scrollTop = st;
   emp.textContent = convs.length ? (chipFilter === "archived" ? "لا توجد محادثات مؤرشفة" : "لا شيء ضمن هذا التصنيف") : "لا توجد محادثات. أضف صديقًا من «الأشخاص» وابدأ.";
   updateTitleBadge();
 }
@@ -1093,6 +1104,7 @@ async function openConv(id) {
   $("typing").textContent = "";
   $("sticker-panel").classList.add("hidden");
   if (searchOn) $("search-btn").onclick();
+  pauseAllMedia();
   cancelVoice();
   setReply(null);
   reacts = {};
@@ -1119,6 +1131,8 @@ async function openConv(id) {
   $("msg-input").focus();
 }
 $("back").onclick = () => {
+  try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch {}
+  pauseAllMedia();
   cancelVoice();
   const app = $("app");
   app.classList.add("chat-exit");
@@ -1140,12 +1154,13 @@ function pushRows(cid, rows) {
   while (arr.length > 80) arr.shift();
   rowsCache.set(cid, arr);
 }
-async function fetchMsgs() {
+async function fetchMsgs(light) {
   if (!current) return;
   const cid = current;
   const { data } = await sb.from("messages").select("*").eq("conversation_id", cid).gt("id", lastId).order("id").limit(200);
   const sk = $("msgs").querySelector(".skelwrap"); if (sk && cid === current) sk.remove();
   if (cid !== current || !data) return;
+  if (light === true && !data.length) return;
   pushRows(cid, data);
   await cacheProfiles(data.map((m) => m.sender_id).filter((id) => !profiles[id]));
   data.forEach((m) => msgCache.set(m.id, m));
@@ -1159,10 +1174,7 @@ async function fetchMsgs() {
     await addMsg(m); clearTyping(m.sender_id);
     if (had && m.sender_id !== me.id && !(prefs[m.conversation_id] && prefs[m.conversation_id].muted)) blip();
   }
-  await syncDeleted(cid);
-  await syncEdits(cid);
-  await syncReactions(cid);
-  await syncPolls(cid);
+  if (light !== true) { await syncDeleted(cid); await syncEdits(cid); await syncReactions(cid); await syncPolls(cid); }
   await syncReads(cid);
   await syncDelivered(cid);
   markRead(cid);
@@ -1345,23 +1357,70 @@ function picImg(m) {
   img.onclick = (e) => { e.stopPropagation(); $("lightbox").querySelector("img").src = img.src; $("lightbox").classList.remove("hidden"); };
   return img;
 }
+const audios = new Set();
+function pauseAllMedia(except) {
+  audios.forEach((a) => { if (!a.isConnected) audios.delete(a); else if (a !== except && !a.paused) a.pause(); });
+  document.querySelectorAll("#msgs video").forEach((v) => { if (v !== except && !v.paused) v.pause(); });
+}
+const VID_EXT = /\.(mp4|m4v|mov|webm|3gp|mkv|vid)$/i;   // uploads are stored as .vid so the storage mime check treats them as opaque bytes
+const isVid = (p) => VID_EXT.test(p || "");
+function videoNode(m) {
+  const v = el("video", { className: "pvid", controls: true, preload: "metadata" });
+  v.setAttribute("playsinline", ""); v.setAttribute("controlsList", "nodownload");
+  signedUrl(m.media_path, "media").then((u) => { if (u) v.src = u + "#t=0.1"; });
+  v.addEventListener("play", () => pauseAllMedia(v));
+  return v;
+}
 function voiceNode(m) {
   const secs = Math.max(0, parseInt(m.body) || 0);
   const a = el("audio", { preload: "none" });
+  audios.add(a);
   const play = el("button", { className: "vplay", type: "button" }); play.innerHTML = ICONS.play;
   const bars = el("span", { className: "vbars" });
+  const bi = [];
   let seed = ((Number(m.id) % 100000) * 2654435761) >>> 0;
-  for (let i = 0; i < 26; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; bars.append(el("i", { style: "height:" + (5 + (seed % 15)) + "px" })); }
+  for (let i = 0; i < 26; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; const b = el("i", { style: "height:" + (5 + (seed % 15)) + "px" }); bi.push(b); bars.append(b); }
   const dur = el("span", { className: "vdur", textContent: fmtSecs(secs) });
+  const total = () => (isFinite(a.duration) && a.duration > 0 ? a.duration : secs);
+  const paint = () => {
+    const t = total();
+    const n = t ? Math.round(Math.min(1, a.currentTime / t) * bi.length) : 0;
+    bi.forEach((b, i) => b.classList.toggle("p", i < n));
+    if (t && (a.currentTime > 0 || !a.paused)) dur.textContent = fmtSecs(Math.max(0, Math.round(t - a.currentTime)));
+  };
+  let ready = null;
+  const ensure = () => ready || (ready = (async () => {
+    const u = await signedUrl(m.media_path, "media");
+    if (!u) { ready = null; return false; }
+    a.preload = "metadata"; a.src = u;
+    await new Promise((r) => { a.onloadedmetadata = r; a.onerror = r; setTimeout(r, 5000); });
+    if (a.duration === Infinity) {   // MediaRecorder files have no duration until the end is probed
+      await new Promise((r) => { a.ontimeupdate = () => { a.ontimeupdate = paint; a.currentTime = 0; r(); }; a.currentTime = 1e7; setTimeout(r, 1500); });
+    }
+    a.ontimeupdate = paint;
+    return true;
+  })());
   play.onclick = async (e) => {
     e.stopPropagation();
-    if (!a.src) { const u = await signedUrl(m.media_path, "media"); if (!u) return; a.src = u; }
-    if (a.paused) { try { await a.play(); } catch {} } else a.pause();
+    if (!(await ensure())) return;
+    if (a.paused) { pauseAllMedia(a); try { await a.play(); } catch {} } else a.pause();
   };
   a.onplay = () => { play.innerHTML = ICONS.pause; play.classList.add("on"); };
   a.onpause = () => { play.innerHTML = ICONS.play; play.classList.remove("on"); };
-  a.onended = () => { play.innerHTML = ICONS.play; play.classList.remove("on"); dur.textContent = fmtSecs(secs); };
-  a.ontimeupdate = () => { if (a.duration && isFinite(a.duration)) dur.textContent = fmtSecs(Math.max(0, Math.round(a.duration - a.currentTime))); };
+  a.onended = () => { play.innerHTML = ICONS.play; play.classList.remove("on"); a.currentTime = 0; paint(); dur.textContent = fmtSecs(secs); };
+  a.ontimeupdate = paint;
+  let drag = false;
+  const seek = async (e) => {
+    if (!(await ensure())) return;
+    const r = bars.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const t = total();
+    if (t) { a.currentTime = f * t; paint(); }
+  };
+  bars.addEventListener("pointerdown", (e) => { e.stopPropagation(); drag = true; try { bars.setPointerCapture(e.pointerId); } catch {} seek(e); });
+  bars.addEventListener("pointermove", (e) => { if (drag) seek(e); });
+  bars.addEventListener("pointerup", () => { drag = false; });
+  bars.addEventListener("pointercancel", () => { drag = false; });
   return el("div", { className: "voiceb", onclick: (e) => e.stopPropagation() }, play, bars, dur, a);
 }
 function dlPlaceholder(label, make) {
@@ -1373,7 +1432,7 @@ function buildBubble(m) {
   const c = curConv();
   const kind = m.deleted_at ? "deleted" : m.kind;
   const mentioned = (m.mentions || []).includes(me.id);
-  const cls = "m" + (mine ? " mine" : "") + (mentioned ? " mentioned" : "") + (kind === "sticker" ? " stk" : kind === "image" ? " img" : kind === "deleted" ? " deleted" : "");
+  const cls = "m" + (mine ? " mine" : "") + (mentioned ? " mentioned" : "") + (kind === "sticker" ? " stk" : (kind === "image" || (kind === "file" && isVid(m.media_path))) ? " img" : kind === "deleted" ? " deleted" : "");
   const bubble = el("div", { className: cls, id: "m-" + m.id });
   if (!mine && c && c.kind === "group") bubble.append(el("span", { className: "who" }, avatarNode(profiles[m.sender_id], "xs"), profiles[m.sender_id]?.display_name || "؟"));
   if (m.reply_to && kind !== "deleted") {
@@ -1395,6 +1454,8 @@ function buildBubble(m) {
   } else if (kind === "voice") {
     const secs = Math.max(0, parseInt(m.body) || 0);
     bubble.append(dlOn("voice") ? voiceNode(m) : dlPlaceholder("رسالة صوتية" + (secs ? ` (${fmtSecs(secs)})` : "") + " — اضغط للتحميل", () => voiceNode(m)));
+  } else if (kind === "file" && isVid(m.media_path)) {
+    bubble.append(dlOn("image") ? videoNode(m) : dlPlaceholder("فيديو — اضغط للتحميل", () => videoNode(m)));
   } else if (kind === "file") {
     const ico = el("i", { className: "fileico" }); ico.innerHTML = SVG_DOC;
     const card = el("button", { className: "filecard", type: "button" }, ico,
@@ -1646,7 +1707,7 @@ async function insertMessage(fields) {
   sendPop();
   if (current) { delete drafts[current]; saveDrafts(); }
   setReply(null);
-  await fetchMsgs();
+  await fetchMsgs(true);
   refreshSummary();
   return true;
 }
@@ -1708,7 +1769,7 @@ async function fetchPreview(body) {
 $("attach-btn").onclick = () => {
   if (!current) return;
   openModal(el("h2", { className: "engrave", textContent: "إرفاق" }), el("div", { className: "sheet" },
-    el("button", { textContent: "صورة", onclick: () => { closeModal(); $("img-file").click(); } }),
+    el("button", { textContent: "صورة أو فيديو", onclick: () => { closeModal(); $("img-file").click(); } }),
     el("button", { textContent: "ملف (PDF ومستندات)", onclick: () => { closeModal(); $("doc-file").click(); } }),
     el("button", { textContent: "موقعي الحالي", onclick: () => { closeModal(); sendLocation(); } }),
     el("button", { textContent: "استطلاع", onclick: () => { closeModal(); showPollMaker(); } }),
@@ -1793,6 +1854,8 @@ async function registerPush() {
   try {
     const PN = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PushNotifications;
     if (!PN) return;
+    if (IN_APP) setTimeout(() => askBattery(), 6000);
+    try { if (PN.createChannel) await PN.createChannel({ id: "chatra_msgs", name: "رسائل Chat.ra", description: "تنبيهات الرسائل", importance: 5, visibility: 1, vibration: true, lights: true }); } catch {}
     let perm = await PN.checkPermissions();
     if (perm.receive !== "granted") perm = await PN.requestPermissions();
     if (perm.receive !== "granted") return;
@@ -1807,6 +1870,70 @@ async function registerPush() {
   } catch (e) { /* web or plugin missing */ }
 }
 
+
+// ---------- keyboard: lighten the page while typing ----------
+(function kbWatch() {
+  let t = 0;
+  const on = () => { clearTimeout(t); document.body.classList.add("kb"); };
+  const off = () => { clearTimeout(t); t = setTimeout(() => document.body.classList.remove("kb"), 400); };
+  document.addEventListener("focusin", (e) => { if (e.target && e.target.matches && e.target.matches("input,textarea")) on(); });
+  document.addEventListener("focusout", off);
+  setInterval(() => { const a = document.activeElement; if (document.body.classList.contains("kb") && !(a && a.matches && a.matches("input,textarea"))) document.body.classList.remove("kb"); }, 800);
+})();
+
+// ---------- Android back button ----------
+(function backButton() {
+  const AP = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
+  if (!AP || !AP.addListener) return;
+  AP.addListener("backButton", () => {
+    const lb = $("lightbox");
+    if (lb && !lb.classList.contains("hidden")) { lb.classList.add("hidden"); return; }
+    if (!$("modal").classList.contains("hidden")) { closeModal(); return; }
+    if (qrBox) { closeQR(); return; }
+    const sp = $("sticker-panel");
+    if (sp && !sp.classList.contains("hidden")) { sp.classList.add("hidden"); return; }
+    if (current && searchOn) { $("search-btn").onclick(); return; }
+    if ($("app").classList.contains("in-chat") && current) { $("back").onclick(); return; }
+    const pc = $("pane-chats");
+    if (pc && pc.classList.contains("hidden")) { nav("chats"); return; }
+    if (AP.exitApp) AP.exitApp();
+  });
+})();
+
+// ---------- background-work permission (battery optimisation) ----------
+const BAT = () => (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Battery) || null;
+async function askBattery() {
+  const B = BAT(); if (!B) return;
+  try {
+    const s = await B.status();
+    if (s.ignoring || localStorage.getItem("bat_asked")) return;
+    localStorage.setItem("bat_asked", "1");
+    openModal(el("h2", { className: "engrave", textContent: "الإشعارات في الخلفية" }),
+      el("p", { className: "sub", textContent: "كي تصلك الرسائل والتطبيق مغلق، اسمح للتطبيق بالعمل في الخلفية دون تقييد البطارية. ستظهر لك نافذة من النظام، اختر «السماح»." }),
+      el("div", { className: "sheet" },
+        el("button", { className: "primary", textContent: "متابعة", onclick: () => { closeModal(); B.request().catch(() => {}); } }),
+        el("button", { textContent: "لاحقًا", onclick: closeModal })));
+  } catch {}
+}
+function addBatteryControls(card) {
+  const B = BAT(); if (!B) return;
+  const msg = el("small", { className: "sub" });
+  const b1 = el("button", { textContent: "السماح" });
+  const b2 = el("button", { textContent: "إعدادات التطبيق" });
+  const sync = async () => {
+    try {
+      const s = await B.status();
+      b1.disabled = !!s.ignoring;
+      b1.textContent = s.ignoring ? "مسموح" : "السماح";
+      msg.textContent = s.ignoring ? "التطبيق مستثنى من تقييد البطارية، فتصلك الإشعارات في الخلفية." : "غير مسموح بعد. بدونه قد يوقف النظام التطبيق فلا تصلك الإشعارات.";
+    } catch { msg.textContent = ""; }
+  };
+  b1.onclick = async () => { try { await B.request(); } catch {} setTimeout(sync, 1500); };
+  b2.onclick = () => { B.appSettings().catch(() => {}); };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync(); });
+  sync();
+  card.append(el("div", { className: "srow" }, el("div", { className: "grow" }, el("b", { textContent: "العمل في الخلفية" }), msg), el("div", { className: "col" }, b1, b2)));
+}
 
 // ---------- toast ----------
 let toastT = null;
@@ -1842,27 +1969,39 @@ function quickReact(bubble, m) {
   if (navigator.vibrate) try { navigator.vibrate(15); } catch {}
 }
 function attachGestures(bubble, m) {
-  let sx = 0, sy = 0, dx = 0, timer = null, down = false, moved = false, lp = false;
+  let sx = 0, sy = 0, dx = 0, timer = null, down = false, moved = false, lp = false, hit = false, ico = null;
   const clear = () => { clearTimeout(timer); timer = null; };
+  const reset = () => { bubble.style.transition = ""; bubble.style.transform = ""; if (ico) { const i = ico; ico = null; setTimeout(() => i.remove(), 180); i.style.opacity = "0"; } };
   bubble.addEventListener("pointerdown", (e) => {
-    if (e.button > 0 || e.target.closest("a,button,audio,iframe,input")) return;
-    down = true; moved = false; lp = false; sx = e.clientX; sy = e.clientY; dx = 0;
+    if (e.button > 0 || e.target.closest("a,button,audio,video,iframe,input,.vbars")) return;
+    down = true; moved = false; lp = false; hit = false; sx = e.clientX; sy = e.clientY; dx = 0;
     clear(); timer = setTimeout(() => { if (!moved) { lp = true; quickReact(bubble, m); } }, 450);
   });
   bubble.addEventListener("pointermove", (e) => {
     if (!down) return;
     const ddx = e.clientX - sx, ddy = e.clientY - sy;
-    if (Math.abs(ddy) > 12 || (!moved && Math.abs(ddx) > 10 && Math.abs(ddx) < Math.abs(ddy))) { clear(); if (Math.abs(ddy) > 12) { down = false; bubble.style.transform = ""; return; } }
-    if (Math.abs(ddx) > 10) { moved = true; clear(); dx = Math.max(-90, Math.min(90, ddx)); bubble.style.transition = "none"; bubble.style.transform = `translateX(${dx}px)`; }
+    if (!moved) {
+      if (Math.abs(ddy) > 10 && Math.abs(ddy) >= Math.abs(ddx)) { clear(); down = false; return; }
+      if (ddx < -8 && -ddx > Math.abs(ddy)) { moved = true; clear(); }       // one direction only: swipe toward the left
+      else return;
+    }
+    dx = Math.max(-90, Math.min(0, ddx));
+    bubble.style.transition = "none"; bubble.style.transform = `translate3d(${dx}px,0,0)`;
+    if (!ico) { ico = el("span", { className: "swico" }); ico.innerHTML = ICONS.reply; bubble.append(ico); }
+    const p = Math.min(1, -dx / 44);
+    ico.style.opacity = String(p); ico.style.transform = `scale(${0.6 + 0.4 * p})`;
+    const h = -dx >= 44;
+    if (h !== hit) { hit = h; ico.classList.toggle("hit", h); if (h && navigator.vibrate) try { navigator.vibrate(12); } catch {} }
   });
   const end = () => {
     clear();
     if (!down) return; down = false;
-    bubble.style.transition = ""; bubble.style.transform = "";
-    if (moved && Math.abs(dx) > 60) { setReply(msgCache.get(m.id) || m); if (navigator.vibrate) try { navigator.vibrate(10); } catch {} }
+    const fire = moved && hit;
+    reset();
+    if (fire) setReply(msgCache.get(m.id) || m);
   };
   bubble.addEventListener("pointerup", end);
-  bubble.addEventListener("pointercancel", () => { clear(); down = false; bubble.style.transition = ""; bubble.style.transform = ""; });
+  bubble.addEventListener("pointercancel", () => { clear(); down = false; reset(); });
   bubble.addEventListener("contextmenu", (e) => { e.preventDefault(); if (!lp) quickReact(bubble, m); });
   bubble.addEventListener("click", (e) => { if (e.detail === 2) messageMenu(msgCache.get(m.id) || m); });
 }
@@ -1889,10 +2028,30 @@ async function showMedia(c) {
 
 // ---------- images ----------
 function mediaPath(ext) { return `${current}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`; }
+function sendVideo(file) {
+  if (file.size > 20 * 1024 * 1024) { alert("الفيديو أكبر من 20 ميغابايت. اختر مقطعًا أقصر أو أقل حجمًا."); return; }
+  const url = URL.createObjectURL(file);
+  const vid = el("video", { src: url, className: "prev-img", controls: true });
+  vid.setAttribute("playsinline", ""); vid.muted = true;
+  const err = el("p", { className: "err" });
+  const send = el("button", { className: "primary", textContent: "إرسال" });
+  const cancel = el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } });
+  send.onclick = async () => {
+    send.disabled = true; err.textContent = "جارٍ الرفع…";
+    const path = mediaPath("vid");
+    const up = await sb.storage.from("media").upload(path, new Blob([file], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
+    if (up.error) { err.textContent = "تعذّر رفع الفيديو"; send.disabled = false; return; }
+    const ok = await insertMessage({ kind: "file", media_path: path, body: `${file.name || "فيديو"} · ${fmtSize(file.size)}` });
+    if (!ok) { await sb.storage.from("media").remove([path]); send.disabled = false; err.textContent = ""; return; }
+    URL.revokeObjectURL(url); closeModal();
+  };
+  openModal(vid, err, el("div", { className: "sheet" }, send, cancel));
+}
 $("img-file").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file || !current) return;
+  if ((file.type || "").startsWith("video/") || VID_EXT.test(file.name || "")) { sendVideo(file); return; }
   let blob;
   try { blob = await compressImage(file); }
   catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة جدًا" : ex.message === "too_big" ? "تعذّر تصغير الصورة" : "هذا ليس ملف صورة"); return; }
@@ -2016,7 +2175,7 @@ function renderTyping() {
     document.createTextNode(names.length === 1 ? ` ${names[0]} يكتب` : ` ${names.join("، ")} يكتبون`)));
 }
 $("msg-input").addEventListener("input", () => {
-  if (current) { const v = $("msg-input").value; if (v) drafts[current] = v; else delete drafts[current]; saveDrafts(); }
+  if (current) { const v = $("msg-input").value; if (v) drafts[current] = v; else delete drafts[current]; saveDraftsSoon(); }
   if (!typingCh || !typingReady || !$("msg-input").value) return;
   const now = Date.now();
   if (now - lastTypingSent < 2000) return;
@@ -2106,7 +2265,7 @@ async function beat() {
 function startLive() {
   stopLive();
   channel = sb.channel("live-" + me.id)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.sender_id !== me.id) markDelivered(p.new.conversation_id, p.new.id); if (p.new.conversation_id === current) fetchMsgs(); refreshSummary(); notifyMsg(p.new); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.sender_id !== me.id) markDelivered(p.new.conversation_id, p.new.id); if (p.new.conversation_id === current) fetchMsgs(true); refreshSummary(); notifyMsg(p.new); })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) { syncDeleted(current); syncEdits(current); } })
     .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => { if (current) syncReactions(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "poll_votes" }, () => { if (current) syncPolls(current); })
@@ -2118,9 +2277,9 @@ function startLive() {
     .subscribe();
   beat();
   timers.push(setInterval(beat, 25000));
-  timers.push(setInterval(fetchMsgs, 3000));
-  timers.push(setInterval(refreshSummary, 5000));
-  timers.push(setInterval(refreshProfiles, 12000));
+  let pollN = 0; timers.push(setInterval(() => { if (!document.body.classList.contains("kb") || pollN % 3 === 0) fetchMsgs(++pollN % 5 !== 0); else pollN++; }, 3000));
+  timers.push(setInterval(() => { if (document.body.classList.contains("kb")) return; refreshSummary(); }, 5000));
+  timers.push(setInterval(() => { if (document.body.classList.contains("kb")) return; refreshProfiles(); }, 12000));
   timers.push(setInterval(() => { loadConvs(); loadFriends(); }, 30000));
   if (!presenceBound) {
     presenceBound = true;
