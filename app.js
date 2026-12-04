@@ -12,7 +12,14 @@ const ONLINE_MS = 70000;
 let skew = 0;                    // server time minus device time, so a wrong phone clock cannot break presence
 let summary = {};                // conversation id -> {unread, last_at, last_id}
 let otherRead = 0;               // last message id the other person has read (direct chats)
+let otherDelivered = 0;          // last message id the other person's device received
 const lastMarked = {};
+const lastDlv = {};              // conversation id -> last delivery marker sent
+let iBlocked = new Set(), blockedMe = new Set();
+let stars = new Set();           // message ids I starred
+let drafts = {};
+try { drafts = JSON.parse(localStorage.getItem("chatra_drafts") || "{}") || {}; } catch { drafts = {}; }
+function saveDrafts() { try { localStorage.setItem("chatra_drafts", JSON.stringify(drafts)); } catch {} }
 let presenceBound = false, lastBeat = 0;
 
 let me = null, mode = "login";
@@ -124,6 +131,8 @@ sb.auth.onAuthStateChange((_ev, session) => {
 function showAuth() {
   me = null; current = null; summary = {}; prefs = {}; reacts = {}; els.clear();
   Object.keys(lastMarked).forEach((k) => delete lastMarked[k]);
+  Object.keys(lastDlv).forEach((k) => delete lastDlv[k]);
+  otherDelivered = 0; iBlocked = new Set(); blockedMe = new Set(); stars = new Set();
   stopLive();
   $("app").classList.add("hidden");
   $("auth").classList.remove("hidden");
@@ -140,7 +149,7 @@ async function boot(user) {
   $("app").classList.remove("hidden", "in-chat");
   $("chat").classList.add("hidden");
   $("placeholder").classList.remove("hidden");
-  await Promise.all([loadFriends(), loadConvs()]);
+  await Promise.all([loadFriends(), loadConvs(), loadBlocks(), loadStars()]);
   startLive();
   resyncPush();
   lnInit();
@@ -408,6 +417,10 @@ function renderSettings() {
   else notif.append(el("small", { className: "sub", textContent: "إشعارات الخلفية (لما التطبيق مسكّر) مش مفعّلة هون بعد." }));
   pg.append(notif);
 
+  // الرسايل المحفوظة
+  pg.append(scard("الرسايل المحفوظة",
+    srow("المحفوظة بنجمة", "رسايل حفظتها من أي محادثة، بتوصلها من هون", el("button", { textContent: "فتح", onclick: showStarred }))));
+
   // الخصوصية
   const onlineT = swtch(me.show_online !== false, async (v) => {
     const { error } = await sb.from("profiles").update({ show_online: v }).eq("id", me.id);
@@ -668,6 +681,19 @@ async function showProfile(uid) {
       actions.append(el("p", { className: "sub", textContent: "طلب الصداقة بانتظار القبول" }));
     }
   }
+  if (uid !== me.id) {
+    const blk = el("button", { className: iBlocked.has(uid) ? "" : "danger", textContent: iBlocked.has(uid) ? "إلغاء الحظر" : "حظر المستخدم" });
+    blk.onclick = async () => {
+      blk.disabled = true;
+      if (iBlocked.has(uid)) await sb.from("blocks").delete().eq("blocker", me.id).eq("blocked", uid);
+      else await sb.from("blocks").insert({ blocker: me.id, blocked: uid });
+      await loadBlocks();
+      if (current) { updateHeader(false); voiceUI("idle"); }
+      closeModal();
+      renderConvs();
+    };
+    actions.append(blk);
+  }
   actions.append(el("button", { textContent: "إغلاق", onclick: closeModal }));
   openModal(
     el("div", { className: "center" }, avatarNode(p, "big")),
@@ -682,6 +708,8 @@ async function loadSummary() {
   const { data } = await sb.rpc("unread_summary");
   summary = {};
   (data || []).forEach((r) => (summary[r.conversation_id] = { unread: Number(r.unread) || 0, last_at: r.last_at, last_id: r.last_id, last_kind: r.last_kind, last_body: r.last_body, last_sender: r.last_sender, last_deleted: r.last_deleted }));
+  // delivery catch-up: messages that arrived while the app was closed count as delivered once the device sees them
+  (data || []).forEach((r) => { if (r.last_id) markDelivered(r.conversation_id, r.last_id); });
 }
 function sortConvs() {
   const t = (c) => new Date((summary[c.id] && summary[c.id].last_at) || c.created_at).getTime();
@@ -691,18 +719,33 @@ function sortConvs() {
 async function loadPrefs() {
   const { data } = await sb.from("conv_prefs").select("*");
   prefs = {};
-  (data || []).forEach((r) => (prefs[r.conversation_id] = { pinned: r.pinned, muted: r.muted }));
+  (data || []).forEach((r) => (prefs[r.conversation_id] = { pinned: r.pinned, muted: r.muted, archived: r.archived }));
+}
+async function loadBlocks() {
+  const { data } = await sb.from("blocks").select("*");
+  iBlocked = new Set(); blockedMe = new Set();
+  (data || []).forEach((b) => { if (b.blocker === me.id) iBlocked.add(b.blocked); else if (b.blocked === me.id) blockedMe.add(b.blocker); });
+}
+async function loadStars() {
+  const { data } = await sb.from("stars").select("message_id");
+  stars = new Set((data || []).map((r) => r.message_id));
+}
+function convBlocked() {
+  const c = curConv();
+  if (!c || c.kind === "group") return false;
+  const o = c.members.find((x) => x !== me.id);
+  return !!(o && (iBlocked.has(o) || blockedMe.has(o)));
 }
 async function loadConvs() {
   if (!me) return;
   const [{ data: cs }, { data: ms }] = await Promise.all([sb.from("conversations").select("*"), sb.from("members").select("*")]);
   await Promise.all([loadSummary(), loadPrefs()]);
-  const byConv = {};
-  (ms || []).forEach((m) => (byConv[m.conversation_id] ||= []).push(m.user_id));
+  const byConv = {}, rolesByConv = {};
+  (ms || []).forEach((m) => { (byConv[m.conversation_id] ||= []).push(m.user_id); (rolesByConv[m.conversation_id] ||= {})[m.user_id] = m.role; });
   await cacheProfiles(Object.values(byConv).flat().filter((id) => !profiles[id]));
   convs = (cs || []).map((c) => {
     const others = (byConv[c.id] || []).filter((id) => id !== me.id).map((id) => profiles[id]).filter(Boolean);
-    return { ...c, members: byConv[c.id] || [], other: others[0], title: c.kind === "group" ? c.name : (others[0]?.display_name || "محادثة") };
+    return { ...c, members: byConv[c.id] || [], roles: rolesByConv[c.id] || {}, other: others[0], title: c.kind === "group" ? c.name : (others[0]?.display_name || "محادثة") };
   });
   sortConvs();
   renderConvs();
@@ -753,6 +796,9 @@ function fmtList(d) {
   return dt.toLocaleDateString("ar", { day: "numeric", month: "short" });
 }
 function convVisible(c) {
+  const arch = !!prefs[c.id]?.archived;
+  if (chipFilter === "archived") { if (!arch) return false; }
+  else if (arch) return false;
   if (chipFilter === "unread" && !unreadOf(c)) return false;
   if (chipFilter === "groups" && c.kind !== "group") return false;
   if (chipFilter === "pinned" && !prefs[c.id]?.pinned) return false;
@@ -761,11 +807,12 @@ function convVisible(c) {
 }
 function renderConvs() {
   const ul = $("chat-list"); ul.replaceChildren();
-  convs.filter(convVisible).forEach((c) => {
+  const vis = convs.filter(convVisible);
+  vis.forEach((c) => {
     const u = unreadOf(c);
     const s = summary[c.id];
     const pr = prefs[c.id] || {};
-    const av = c.kind === "group" ? grpAvatar() : avatarNode(c.other);
+    const av = c.kind === "group" ? grpAvatarNode(c) : avatarNode(c.other);
     const avw = el("span", { className: "avwrap" }, av);
     if (c.kind !== "group" && isOnline(c.other)) avw.append(el("i", { className: "onl" }));
     let prev = listSnippet(s);
@@ -784,7 +831,9 @@ function renderConvs() {
     li.onclick = () => openConv(c.id);
     ul.append(li);
   });
-  $("chats-empty").classList.toggle("hidden", convs.length > 0);
+  const emp = $("chats-empty");
+  emp.classList.toggle("hidden", vis.length > 0);
+  emp.textContent = convs.length ? (chipFilter === "archived" ? "ما في محادثات مؤرشفة" : "ما في شي بهالفلتر") : "ما في محادثات. ضيف صاحب من «الأصحاب» وابدأ.";
   updateTitleBadge();
 }
 async function openDirect(uid) {
@@ -807,10 +856,12 @@ async function updateHeader(fetchFresh = true) {
   if (c.kind === "group") {
     const on = ids.filter((id) => isOnline(profiles[id])).length;
     $("chat-status").textContent = `${c.members.length} أعضاء` + (on ? ` · ${on} متصل` : "");
-    $("chat-avatar").replaceChildren(grpAvatar());
+    $("chat-avatar").replaceChildren(grpAvatarNode(c));
   } else {
-    $("chat-status").textContent = statusText(profiles[ids[0]]);
-    $("chat-avatar").replaceChildren(avatarNode(profiles[ids[0]]));
+    const oid = ids[0];
+    const blk = oid && (iBlocked.has(oid) || blockedMe.has(oid));
+    $("chat-status").textContent = blk ? "محظور" : statusText(profiles[oid]);
+    $("chat-avatar").replaceChildren(avatarNode(profiles[oid]));
   }
 }
 $("conv-menu").onclick = () => {
@@ -820,7 +871,9 @@ $("conv-menu").onclick = () => {
   pin.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_pinned: !pr.pinned }); await loadPrefs(); sortConvs(); renderConvs(); };
   const mute = el("button", { textContent: pr.muted ? "إلغاء الكتم" : "كتم الإشعارات" });
   mute.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_muted: !pr.muted }); await loadPrefs(); renderConvs(); };
-  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, pin, mute, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  const arch = el("button", { textContent: pr.archived ? "إلغاء الأرشفة" : "أرشفة المحادثة" });
+  arch.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_archived: !pr.archived }); await loadPrefs(); sortConvs(); renderConvs(); };
+  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, pin, mute, arch, el("button", { textContent: "إغلاق", onclick: closeModal })));
 };
 $("search-btn").onclick = () => {
   searchOn = !searchOn;
@@ -859,19 +912,40 @@ async function showGroupInfo(c) {
   await cacheProfiles(c.members);
   const { data } = await sb.from("profiles").select("*").in("id", c.members);
   (data || []).forEach((p) => (profiles[p.id] = p));
+  const isAdmin = c.created_by === me.id || (c.roles && c.roles[me.id] === "admin");
+  const msg = el("p", { className: "err" });
   const ul = el("ul", { className: "list" });
   c.members.map((id) => profiles[id]).filter(Boolean).forEach((p) => {
+    const isAdm = (c.roles && c.roles[p.id] === "admin") || c.created_by === p.id;
     const li = el("li", { className: "click" },
       avatarNode(p),
       el("span", { className: "grow" }, el("span", { className: "dot" + (isOnline(p) ? " on" : "") }), p.display_name + (p.id === me.id ? " (أنت)" : ""),
-        el("small", { textContent: "@" + p.username + " · " + statusText(p) })));
+        el("small", { textContent: "@" + p.username + (isAdm ? " · أدمن" : "") + " · " + statusText(p) })));
     li.onclick = () => showProfile(p.id);
+    if (isAdmin && p.id !== me.id && c.created_by !== p.id) {
+      const rm = el("button", { className: "danger", textContent: "إزالة" });
+      rm.onclick = async (e) => {
+        e.stopPropagation();
+        rm.disabled = true;
+        const { error } = await sb.rpc("remove_from_group", { cid: c.id, uid: p.id });
+        if (error) { msg.textContent = "ما انشال"; rm.disabled = false; return; }
+        await loadConvs();
+        const nc = convs.find((x) => x.id === c.id);
+        if (nc) showGroupInfo(nc);
+      };
+      li.append(rm);
+    }
     ul.append(li);
   });
-  const parts = [el("h2", { className: "engrave", textContent: c.name }), el("p", { className: "sub", textContent: `${c.members.length} أعضاء` }), ul];
-  if (c.created_by === me.id) {
+  const parts = [
+    el("div", { className: "center" }, grpAvatarNode(c, "big")),
+    el("h2", { className: "engrave", textContent: c.name }),
+    el("p", { className: "sub", textContent: c.about ? `${c.about} · ${c.members.length} أعضاء` : `${c.members.length} أعضاء` }), ul];
+  if (isAdmin) {
+    parts.push(el("div", { className: "row" },
+      el("button", { textContent: "تعديل الاسم والوصف", onclick: () => showGroupEdit(c) }),
+      el("button", { textContent: "تغيير صورة المجموعة", onclick: () => pickGroupAvatar(c) })));
     const cand = friends.filter((p) => !c.members.includes(p.id));
-    const msg = el("p", { className: "err" });
     parts.push(el("h3", { textContent: "إضافة أعضاء" }));
     const al = el("ul", { className: "list" });
     if (!cand.length) al.append(el("li", { textContent: "كل أصحابك موجودين بالمجموعة" }));
@@ -887,10 +961,60 @@ async function showGroupInfo(c) {
       };
       al.append(el("li", {}, el("span", {}, p.display_name, el("small", { textContent: "@" + p.username })), b));
     });
-    parts.push(al, msg);
+    parts.push(al);
   }
-  parts.push(el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  parts.push(msg);
+  const leave = el("button", { className: "danger", textContent: "مغادرة المجموعة" });
+  let larm = false;
+  leave.onclick = async () => {
+    if (!larm) { larm = true; leave.textContent = "متأكد؟ بتطلع من المجموعة"; return; }
+    leave.disabled = true;
+    const { error } = await sb.from("members").delete().eq("conversation_id", c.id).eq("user_id", me.id);
+    if (error) { msg.textContent = "ما زبطت"; leave.disabled = false; return; }
+    closeModal();
+    if (current === c.id) $("back").onclick();
+    await loadConvs();
+  };
+  parts.push(el("div", { className: "sheet" }, leave, el("button", { textContent: "إغلاق", onclick: closeModal })));
   openModal(...parts);
+}
+function showGroupEdit(c) {
+  const name = el("input", { value: c.name || "", maxLength: 60, placeholder: "اسم المجموعة" });
+  const about = el("textarea", { maxLength: 200, placeholder: "وصف المجموعة (اختياري)", rows: 3 });
+  about.value = c.about || "";
+  const err = el("p", { className: "err" });
+  const save = el("button", { className: "primary", textContent: "حفظ" });
+  save.onclick = async () => {
+    save.disabled = true;
+    const { error } = await sb.rpc("update_group", { cid: c.id, gname: name.value.trim(), gabout: about.value.trim() });
+    if (error) { err.textContent = "ما انحفظ"; save.disabled = false; return; }
+    closeModal();
+    await loadConvs();
+    if (current === c.id) updateHeader(false);
+  };
+  openModal(el("h2", { className: "engrave", textContent: "تعديل المجموعة" }), name, about, err,
+    el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), save));
+}
+function pickGroupAvatar(c) {
+  const inp = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp" });
+  inp.style.display = "none";
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0]; inp.remove();
+    if (!f) return;
+    let blob;
+    try { blob = await compressImage(f); }
+    catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة كثير" : ex.message === "too_big" ? "ما قدرت أصغّر الصورة" : "هذا مش ملف صورة"); return; }
+    const path = `${me.id}/grp-${c.id}-${Date.now()}.jpg`;
+    const up = await sb.storage.from("avatars").upload(path, blob, { contentType: "image/jpeg", upsert: true });
+    if (up.error) { alert("ما انرفعت الصورة"); return; }
+    const { error } = await sb.rpc("set_group_avatar", { cid: c.id, path });
+    if (error) { alert("ما انحفظت الصورة"); return; }
+    closeModal();
+    await loadConvs();
+    if (current === c.id) updateHeader(false);
+  };
+  document.body.append(inp);
+  inp.click();
 }
 
 async function openConv(id) {
@@ -910,10 +1034,12 @@ async function openConv(id) {
   msgCache.clear();
   lastId = 0;
   otherRead = 0;
+  otherDelivered = 0;
   renderConvs();
   updateHeader();
   joinTyping(id);
   await fetchMsgs();
+  $("msg-input").value = drafts[id] || "";
   $("msg-input").focus();
 }
 $("back").onclick = () => {
@@ -947,7 +1073,9 @@ async function fetchMsgs() {
   await syncEdits(cid);
   await syncReactions(cid);
   await syncReads(cid);
+  await syncDelivered(cid);
   markRead(cid);
+  if (lastId) markDelivered(cid, lastId);
 }
 async function syncEdits(cid) {
   const { data } = await sb.from("messages").select("id,body,edited_at").eq("conversation_id", cid).not("edited_at", "is", null).is("deleted_at", null).order("id", { ascending: false }).limit(60);
@@ -993,12 +1121,27 @@ async function syncReads(cid) {
   const o = (data || []).find((r) => r.user_id !== me.id);
   if (o) { otherRead = Number(o.last_read_id); updateTicks(); }
 }
+async function syncDelivered(cid) {
+  const c = curConv();
+  if (!c || c.kind === "group") return;
+  const { data } = await sb.from("deliveries").select("user_id,last_delivered_id").eq("conversation_id", cid);
+  const o = (data || []).find((r) => r.user_id !== me.id);
+  if (o) { otherDelivered = Number(o.last_delivered_id); updateTicks(); }
+}
 function updateTicks() {
   document.querySelectorAll("#msgs .tick").forEach((t) => {
-    const seen = Number(t.dataset.id) <= otherRead;
-    t.textContent = seen ? "✓✓" : "✓";
+    const id = Number(t.dataset.id);
+    const seen = id <= otherRead;
+    const dlv = !seen && id <= otherDelivered;
+    t.textContent = seen || dlv ? "✓✓" : "✓";
     t.classList.toggle("seen", seen);
+    t.classList.toggle("dlv", dlv);
   });
+}
+async function markDelivered(cid, mid) {
+  if (!mid || (lastDlv[cid] || 0) >= mid) return;
+  lastDlv[cid] = mid;
+  try { await sb.rpc("mark_delivered", { cid, mid }); } catch {}
 }
 async function markRead(cid) {
   if (cid !== current || !lastId || document.visibilityState !== "visible") return;
@@ -1038,7 +1181,17 @@ const snippet = (m) => (!m || m.deleted_at) ? "رسالة محذوفة" : m.kind
 const SVG_USERS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.6"/><path d="M18.5 14.6c1.9.8 3 2.4 3 4.4"/></svg>';
 const SVG_PIN = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 3h6v2l-1 1v4l3 3v1H7v-1l3-3V6L9 5V3z"/><rect x="11" y="14" width="2" height="7" rx="1"/></svg>';
 const SVG_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+const SVG_STAR = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg>';
 function grpAvatar() { const s = el("span", { className: "avatar grp" }); s.innerHTML = SVG_USERS; return s; }
+function grpAvatarNode(c, cls = "") {
+  const node = el("span", { className: ("avatar grp " + cls).trim() });
+  if (c && c.avatar_path) {
+    const img = el("img", { alt: "" });
+    signedUrl(c.avatar_path, "avatars").then((u) => { if (u) img.src = u; });
+    node.append(img);
+  } else node.innerHTML = SVG_USERS;
+  return node;
+}
 const fmtSecs = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 function stickerImg(m) {
   const img = el("img", { alt: "ملصق" });
@@ -1103,6 +1256,7 @@ function buildBubble(m) {
   } else bubble.append(document.createTextNode(m.body));
   const t = el("span", { className: "t", textContent: (m.edited_at ? "معدّلة · " : "") + fmt(m.created_at) });
   if (mine && c && c.kind !== "group" && kind !== "deleted") { const k = el("span", { className: "tick", textContent: "✓" }); k.dataset.id = String(m.id); t.append(k); }
+  if (stars.has(m.id) && kind !== "deleted") { const s = el("i", { className: "star-ico" }); s.innerHTML = SVG_STAR; t.prepend(s); }
   bubble.append(t);
   const rs = reacts[m.id];
   if (rs && kind !== "deleted") {
@@ -1139,6 +1293,16 @@ function messageMenu(m) {
     await syncReactions(current);
   } })));
   const btns = [el("button", { className: "primary", textContent: "رد", onclick: () => { closeModal(); setReply(m); } })];
+  btns.push(el("button", { textContent: "إعادة توجيه", onclick: () => forwardPicker(m) }));
+  btns.push(el("button", { textContent: stars.has(m.id) ? "إزالة النجمة" : "حفظ بنجمة", onclick: async () => {
+    const on = !stars.has(m.id);
+    closeModal();
+    const { error } = await sb.rpc("star", { mid: m.id, on_flag: on });
+    if (error) { alert("ما انحفظت"); return; }
+    if (on) stars.add(m.id); else stars.delete(m.id);
+    const b = els.get(m.id), mm = msgCache.get(m.id);
+    if (b && mm) { const nb = buildBubble(mm); b.replaceWith(nb); els.set(m.id, nb); }
+  } }));
   if (m.kind === "text") btns.push(el("button", { textContent: "نسخ", onclick: async () => { try { await navigator.clipboard.writeText(m.body); } catch {} closeModal(); } }));
   if (mine && m.kind === "text") btns.push(el("button", { textContent: "تعديل", onclick: () => editMessage(m) }));
   if (mine) {
@@ -1157,6 +1321,63 @@ function messageMenu(m) {
   }
   btns.push(el("button", { textContent: "إلغاء", onclick: closeModal }));
   openModal(emojiRow, el("div", { className: "quote" }, el("span", { textContent: snippet(m) })), el("div", { className: "sheet" }, ...btns));
+}
+function forwardPicker(m) {
+  const ul = el("ul", { className: "list" });
+  const targets = convs.filter((c) => c.id !== current);
+  if (!targets.length) ul.append(el("li", { textContent: "ما في محادثة تانية توجّه إلها" }));
+  targets.forEach((c) => {
+    const li = el("li", { className: "click" }, c.kind === "group" ? grpAvatarNode(c) : avatarNode(c.other), el("span", { className: "grow" }, el("b", { textContent: c.title })));
+    li.onclick = async () => {
+      li.style.opacity = ".5";
+      const err = await forwardMsg(m, c.id);
+      if (err) { alert("ما انبعت التوجيه"); li.style.opacity = ""; return; }
+      closeModal();
+      nav("chats");
+      openConv(c.id);
+    };
+    ul.append(li);
+  });
+  openModal(el("h2", { className: "engrave", textContent: "إعادة توجيه إلى" }), ul, el("div", { className: "sheet" }, el("button", { textContent: "إلغاء", onclick: closeModal })));
+}
+async function forwardMsg(m, cid) {
+  if (m.kind === "text") {
+    const { error } = await sb.from("messages").insert({ conversation_id: cid, sender_id: me.id, body: m.body, kind: "text" });
+    return error;
+  }
+  if (m.kind === "sticker") {
+    const { error } = await sb.from("messages").insert({ conversation_id: cid, sender_id: me.id, body: "", kind: "sticker", sticker_path: m.sticker_path });
+    return error;
+  }
+  if ((m.kind === "image" || m.kind === "voice") && m.media_path) {
+    const ext = m.media_path.split(".").pop();
+    const np = `${cid}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const cp = await sb.storage.from("media").copy(m.media_path, np);
+    if (cp.error) return cp.error;
+    const { error } = await sb.from("messages").insert({ conversation_id: cid, sender_id: me.id, body: m.kind === "voice" ? m.body : (m.body || ""), kind: m.kind, media_path: np });
+    if (error) { await sb.storage.from("media").remove([np]); return error; }
+    return null;
+  }
+  return new Error("unsupported");
+}
+async function showStarred() {
+  const { data: st } = await sb.from("stars").select("*").order("created_at", { ascending: false }).limit(100);
+  const ids = (st || []).map((r) => r.message_id);
+  let msgs = [];
+  if (ids.length) { const { data } = await sb.from("messages").select("*").in("id", ids); msgs = data || []; }
+  const byId = {}; msgs.forEach((m) => (byId[m.id] = m));
+  const ul = el("ul", { className: "list" });
+  if (!st || !st.length) ul.append(el("li", { textContent: "ما في رسايل محفوظة. افتح أي رسالة واختار «حفظ بنجمة»." }));
+  (st || []).forEach((r) => {
+    const m = byId[r.message_id];
+    if (!m) return;
+    const c = convs.find((x) => x.id === r.conversation_id);
+    const li = el("li", { className: "click" },
+      el("span", { className: "grow" }, el("span", { textContent: snippet(m) }), el("small", { textContent: c ? c.title : "" })));
+    li.onclick = () => { closeModal(); nav("chats"); openConv(r.conversation_id); };
+    ul.append(li);
+  });
+  openModal(el("h2", { className: "engrave", textContent: "الرسايل المحفوظة" }), ul, el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
 }
 function editMessage(m) {
   const inp = el("input", { value: m.body, maxLength: 4000 });
@@ -1192,6 +1413,7 @@ async function insertMessage(fields) {
   const { error } = await sb.from("messages").insert(row);
   if (error) { alert("ما انرسلت الرسالة"); return false; }
   sendPop();
+  if (current) { delete drafts[current]; saveDrafts(); }
   setReply(null);
   await fetchMsgs();
   refreshSummary();
@@ -1236,7 +1458,8 @@ let recorder = null, voice = null;
 function voiceUI(state) {   // idle | rec | prev
   $("rec-bar").classList.toggle("hidden", state !== "rec");
   $("voice-prev").classList.toggle("hidden", state !== "prev");
-  $("send-form").classList.toggle("hidden", state !== "idle");
+  $("send-form").classList.toggle("hidden", state !== "idle" || convBlocked());
+  $("blocked-note").classList.toggle("hidden", state !== "idle" || !convBlocked());
 }
 function cancelVoice() {
   if (recorder) { recorder.cancel(); recorder = null; }
@@ -1333,6 +1556,7 @@ function renderTyping() {
     document.createTextNode(names.length === 1 ? ` ${names[0]} يكتب` : ` ${names.join("، ")} يكتبون`)));
 }
 $("msg-input").addEventListener("input", () => {
+  if (current) { const v = $("msg-input").value; if (v) drafts[current] = v; else delete drafts[current]; saveDrafts(); }
   if (!typingCh || !typingReady || !$("msg-input").value) return;
   const now = Date.now();
   if (now - lastTypingSent < 2000) return;
@@ -1422,11 +1646,14 @@ async function beat() {
 function startLive() {
   stopLive();
   channel = sb.channel("live-" + me.id)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) fetchMsgs(); refreshSummary(); notifyMsg(p.new); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.sender_id !== me.id) markDelivered(p.new.conversation_id, p.new.id); if (p.new.conversation_id === current) fetchMsgs(); refreshSummary(); notifyMsg(p.new); })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) { syncDeleted(current); syncEdits(current); } })
     .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => { if (current) syncReactions(current); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "reads" }, (p) => { if (current && p.new && p.new.conversation_id === current) syncReads(current); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, (p) => { if (current && p.new && p.new.conversation_id === current) syncDelivered(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => loadFriends())
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "members" }, () => loadConvs())
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "members" }, () => loadConvs())
     .subscribe();
   beat();
   timers.push(setInterval(beat, 25000));
