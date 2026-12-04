@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>دردشة</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="auth" class="screen hidden">
+  <div class="card">
+    <h1>دردشة</h1>
+    <p class="sub">سجّل حساب وكلّم أصحابك</p>
+    <div class="tabs">
+      <button id="tab-login" class="active" type="button">دخول</button>
+      <button id="tab-signup" type="button">حساب جديد</button>
+    </div>
+    <form id="auth-form">
+      <input id="f-name" placeholder="الاسم اللي يظهر للناس" autocomplete="nickname" class="hidden">
+      <input id="f-user" placeholder="اسم المستخدم (إنجليزي، أرقام، _)" autocomplete="username" autocapitalize="none" dir="ltr">
+      <input id="f-pass" type="password" placeholder="كلمة السر (٦ أحرف على الأقل)" autocomplete="current-password" dir="ltr">
+      <button id="auth-submit" class="primary" type="submit">دخول</button>
+      <p id="auth-err" class="err"></p>
+    </form>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <aside id="side">
+    <header>
+      <div><b id="me-name"></b><small id="me-user"></small></div>
+      <button id="logout" class="ghost" type="button">خروج</button>
+    </header>
+    <nav class="tabs">
+      <button id="nav-chats" class="active" type="button">المحادثات</button>
+      <button id="nav-friends" type="button">الأصحاب <span id="badge" class="badge hidden"></span></button>
+    </nav>
+    <section id="pane-chats">
+      <button id="new-group" class="primary wide" type="button">+ مجموعة جديدة</button>
+      <ul id="chat-list" class="list"></ul>
+      <p id="chats-empty" class="empty hidden">ما في محادثات. ضيف صاحب من «الأصحاب» وابدأ.</p>
+    </section>
+    <section id="pane-friends" class="hidden">
+      <form id="add-form" class="row">
+        <input id="add-user" placeholder="اسم مستخدم تضيفه" autocapitalize="none" dir="ltr">
+        <button class="primary" type="submit">أضف</button>
+      </form>
+      <p id="add-msg" class="err"></p>
+      <h3>طلبات واردة</h3>
+      <ul id="req-list" class="list"></ul>
+      <h3>أصحابي</h3>
+      <ul id="friend-list" class="list"></ul>
+      <p id="friends-empty" class="empty hidden">ما عندك أصحاب لسا.</p>
+    </section>
+  </aside>
+
+  <main id="main">
+    <div id="placeholder" class="empty">اختار محادثة</div>
+    <div id="chat" class="hidden">
+      <header>
+        <button id="back" class="ghost" type="button">‹ رجوع</button>
+        <b id="chat-title"></b>
+      </header>
+      <div id="msgs"></div>
+      <form id="send-form">
+        <input id="msg-input" placeholder="اكتب رسالة" autocomplete="off">
+        <button class="primary" type="submit">إرسال</button>
+      </form>
+    </div>
+  </main>
+</div>
+
+<div id="modal" class="screen hidden">
+  <div class="card">
+    <h2>مجموعة جديدة</h2>
+    <input id="g-name" placeholder="اسم المجموعة">
+    <ul id="g-friends" class="list"></ul>
+    <p id="g-err" class="err"></p>
+    <div class="row">
+      <button id="g-cancel" class="ghost" type="button">إلغاء</button>
+      <button id="g-create" class="primary" type="button">إنشاء</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
