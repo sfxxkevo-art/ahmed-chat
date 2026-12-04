@@ -1,0 +1,51 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/apk.yml'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Create Capacitor shell around the live site
+        run: |
+          mkdir app && cd app
+          npm init -y
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          mkdir www
+          echo '<!doctype html><html><body>loading</body></html>' > www/index.html
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.ahmedchat.app",
+            "appName": "Dardasha",
+            "webDir": "www",
+            "server": {
+              "url": "https://sfxxkevo-art.github.io/ahmed-chat/",
+              "androidScheme": "https",
+              "cleartext": false
+            }
+          }
+          JSON
+          npx cap add android
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' "$M"
+          grep -c RECORD_AUDIO "$M"
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/android/app/build/outputs/apk/debug/app-debug.apk dardasha.apk
+          gh release create "apk-${{ github.run_number }}" dardasha.apk --repo "${{ github.repository }}" --title "Android APK ${{ github.run_number }}" --notes "Debug-signed APK. Loads the live site and asks for microphone permission."
