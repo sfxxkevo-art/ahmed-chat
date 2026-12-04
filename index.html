@@ -13,6 +13,14 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="splash" aria-hidden="true">
+  <div class="sp-glow"></div>
+  <div class="sp-stack">
+    <img class="sp-icon" src="3-apple-touch-icon.png" alt="">
+    <div class="sp-type"><i></i><i></i><i></i></div>
+    <div class="sp-bubble"><span>RA</span><svg viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5L7 17l9-9.5"/><path d="M11.5 15.5l1.5 1.5 9.5-9.5"/></svg></div>
+  </div>
+</div>
 <div id="deco" aria-hidden="true"></div>
 
 <div id="auth" class="screen hidden">
@@ -98,14 +106,14 @@
         <button id="conv-menu" class="ghost" type="button" title="خيارات">⋮</button>
       </header>
       <div id="search-bar" class="hidden">
-        <div class="row"><input id="search-input" placeholder="ابحث بالرسائل"><button id="search-close" class="ghost" type="button">✕</button></div>
+        <div class="row"><input id="search-input" placeholder="ابحث بالرسائل"><button id="search-close" class="ghost" type="button" aria-label="إغلاق"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
         <ul id="search-results" class="list"></ul>
       </div>
       <div id="msgs"></div>
       <div id="typing"></div>
       <div id="reply-bar" class="hidden">
         <div class="grow"><b id="reply-who"></b><span id="reply-text"></span></div>
-        <button id="reply-cancel" class="ghost" type="button">✕</button>
+        <button id="reply-cancel" class="ghost" type="button" aria-label="إغلاق"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <div id="sticker-panel" class="hidden">
         <div id="sticker-grid" class="skgrid"></div>
