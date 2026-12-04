@@ -19,6 +19,10 @@ let convs = [], profiles = {}, friends = [], rels = [];
 let current = null, lastId = 0, replyTo = null;
 let channel = null, typingCh = null, typingReady = false;
 let timers = [];
+let pendingRecovery = false;     // new account: show the recovery code once after the first sign-in
+let prefs = {};                  // conversation id -> {pinned, muted}
+let reacts = {};                 // message id -> {userId: emoji}
+let searchOn = false;
 const msgCache = new Map();      // id -> message (current conversation)
 const urlCache = new Map();      // sticker path -> {url, exp}
 const typingTimers = {};
@@ -64,6 +68,8 @@ function setMode(m) {
   $("tab-login").classList.toggle("active", m === "login");
   $("tab-signup").classList.toggle("active", m === "signup");
   $("f-name").classList.toggle("hidden", m === "login");
+  $("f-invite").classList.toggle("hidden", m === "login");
+  $("forgot").classList.toggle("hidden", m !== "login");
   $("auth-submit").textContent = m === "login" ? "دخول" : "إنشاء حساب";
   $("f-pass").autocomplete = m === "login" ? "current-password" : "new-password";
   $("auth-err").textContent = "";
@@ -83,7 +89,15 @@ $("auth-form").onsubmit = async (e) => {
   try {
     if (mode === "signup") {
       const display_name = $("f-name").value.trim() || username;
-      const { data, error } = await sb.auth.signUp({ email: username + DOMAIN, password, options: { data: { username, display_name } } });
+      const invite = $("f-invite").value.trim().toUpperCase();
+      if (!invite) { err.textContent = "التسجيل بدعوة فقط. اكتب كود الدعوة."; return; }
+      const chk = await sb.rpc("signup_check", { uname: username, code: invite });
+      if (chk.error) throw chk.error;
+      if (chk.data === "bad_invite") { err.textContent = "كود الدعوة غلط أو منتهي"; return; }
+      if (chk.data === "taken") { err.textContent = "اسم المستخدم مأخوذ"; return; }
+      if (chk.data !== "ok") { err.textContent = "اسم المستخدم غير صالح"; return; }
+      pendingRecovery = true;
+      const { data, error } = await sb.auth.signUp({ email: username + DOMAIN, password, options: { data: { username, display_name, invite } } });
       if (error) throw error;
       if (!data.session) {
         const r = await sb.auth.signInWithPassword({ email: username + DOMAIN, password });
@@ -95,6 +109,7 @@ $("auth-form").onsubmit = async (e) => {
     }
   } catch (ex) {
     const m = (ex.message || "").toLowerCase();
+    pendingRecovery = false;
     err.textContent = m.includes("already") || m.includes("database error") ? "اسم المستخدم مأخوذ" :
       m.includes("invalid login") ? "اسم المستخدم أو كلمة السر غلط" : "صار خطأ: " + ex.message;
   } finally {
@@ -107,7 +122,7 @@ sb.auth.onAuthStateChange((_ev, session) => {
 });
 
 function showAuth() {
-  me = null; current = null; summary = {}; els.clear();
+  me = null; current = null; summary = {}; prefs = {}; reacts = {}; els.clear();
   Object.keys(lastMarked).forEach((k) => delete lastMarked[k]);
   stopLive();
   $("app").classList.add("hidden");
@@ -129,7 +144,97 @@ async function boot(user) {
   $("placeholder").classList.remove("hidden");
   await Promise.all([loadFriends(), loadConvs()]);
   startLive();
+  if (pendingRecovery) { pendingRecovery = false; showNewRecovery(true); }
 }
+
+
+// ---------- theme ----------
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("theme", t); } catch {}
+}
+applyTheme((() => { try { return localStorage.getItem("theme") || "light"; } catch { return "light"; } })());
+
+// ---------- recovery code ----------
+async function showNewRecovery(first) {
+  const { data, error } = await sb.rpc("new_recovery_code");
+  if (error || !data) { alert("ما قدرت أولّد كود الاسترجاع"); return; }
+  const box = el("div", { className: "code-box", textContent: data });
+  box.setAttribute("dir", "ltr");
+  const cp = el("button", { textContent: "نسخ الكود", onclick: async () => { try { await navigator.clipboard.writeText(data); cp.textContent = "اننسخ"; } catch {} } });
+  openModal(el("h2", { className: "engrave", textContent: "كود استرجاع الحساب" }),
+    el("p", { className: "sub", textContent: (first ? "حسابك جاهز. " : "") + "احفظ هالكود بمكان آمن (صوّره أو اكتبه). بيطلع مرة وحدة بس، وإذا نسيت كلمة السر هو الطريقة الوحيدة لاسترجاع الحساب." + (first ? "" : " هذا الكود بيلغي أي كود قديم.") }),
+    box, el("div", { className: "sheet" }, cp, el("button", { className: "primary", textContent: "حفظته", onclick: closeModal })));
+}
+$("forgot").onclick = () => {
+  const u = el("input", { placeholder: "اسم المستخدم", autocapitalize: "none" }); u.setAttribute("dir", "ltr");
+  const c = el("input", { placeholder: "كود الاسترجاع (XXXX-XXXX-...)" }); c.setAttribute("dir", "ltr");
+  const p = el("input", { type: "password", placeholder: "كلمة السر الجديدة (٦ أحرف على الأقل)" }); p.setAttribute("dir", "ltr");
+  const err = el("p", { className: "err" });
+  const go = el("button", { className: "primary", textContent: "تغيير كلمة السر" });
+  go.onclick = async () => {
+    err.textContent = ""; go.disabled = true;
+    const uname = u.value.trim().toLowerCase().replace(/^@/, "");
+    const { data, error } = await sb.rpc("reset_password", { uname, code: c.value, newpass: p.value });
+    go.disabled = false;
+    if (error) { err.textContent = "صار خطأ، جرب بعدين"; return; }
+    if (data === "weak") { err.textContent = "كلمة السر لازم ٦ أحرف على الأقل"; return; }
+    if (data === "locked") { err.textContent = "محاولات كثيرة غلط. انتظر ساعة وجرب."; return; }
+    if (typeof data !== "string" || !data.startsWith("ok:")) { err.textContent = "اسم المستخدم أو الكود غلط"; return; }
+    const fresh = data.slice(3);
+    const { error: e2 } = await sb.auth.signInWithPassword({ email: uname + DOMAIN, password: p.value });
+    const box = el("div", { className: "code-box", textContent: fresh }); box.setAttribute("dir", "ltr");
+    openModal(el("h2", { className: "engrave", textContent: "انغيّرت كلمة السر" }),
+      el("p", { className: "sub", textContent: (e2 ? "سجّل دخول بكلمة السر الجديدة. " : "") + "هذا كود الاسترجاع الجديد، احفظه. الكود القديم ما عاد يشتغل." }),
+      box, el("div", { className: "sheet" }, el("button", { className: "primary", textContent: "حفظته", onclick: closeModal })));
+  };
+  openModal(el("h2", { className: "engrave", textContent: "استرجاع الحساب" }), el("p", { className: "sub", textContent: "اكتب اسمك وكود الاسترجاع اللي حصلت عليه وقت التسجيل." }), u, c, p, err,
+    el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), go));
+};
+
+// ---------- settings + invites (admin) ----------
+$("settings").onclick = () => {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const parts = [el("h2", { className: "engrave", textContent: "الإعدادات" })];
+  const tb = el("button", { textContent: dark ? "☀️ الوضع الفضي (فاتح)" : "🌙 الوضع الداكن" });
+  tb.onclick = () => { applyTheme(dark ? "light" : "dark"); closeModal(); };
+  const rb = el("button", { textContent: "🔑 كود استرجاع جديد" });
+  rb.onclick = () => showNewRecovery(false);
+  parts.push(el("div", { className: "sheet" }, tb, rb));
+  if (me.is_admin) {
+    const ab = el("button", { className: "primary", textContent: "🎟️ أكواد الدعوة" });
+    ab.onclick = showInvites;
+    parts.push(el("div", { className: "sheet" }, ab));
+  }
+  parts.push(el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  openModal(...parts);
+};
+async function showInvites() {
+  const { data, error } = await sb.rpc("list_invites");
+  const ul = el("ul", { className: "list" });
+  (data || []).forEach((i) => {
+    const state = i.revoked ? "ملغي" : i.uses >= i.max_uses ? "مستخدم" : `${i.uses}/${i.max_uses}`;
+    const link = location.origin + location.pathname + "#invite=" + i.code;
+    const row = el("li", {}, el("span", {}, el("b", { textContent: i.code }), el("small", { textContent: state + (i.note ? " · " + i.note : "") })));
+    const acts = el("span", {});
+    if (!i.revoked && i.uses < i.max_uses) {
+      acts.append(el("button", { textContent: "رابط", onclick: async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = "اننسخ"; } catch { prompt("انسخ الرابط", link); } } }), " ",
+        el("button", { className: "danger", textContent: "إلغاء", onclick: async () => { await sb.rpc("revoke_invite", { icode: i.code }); showInvites(); } }));
+    }
+    row.append(acts); ul.append(row);
+  });
+  if (!data || !data.length) ul.append(el("li", { textContent: "ما في أكواد" }));
+  const n = el("input", { type: "number", min: 1, max: 100, value: 1, placeholder: "عدد الاستخدامات" });
+  const note = el("input", { placeholder: "ملاحظة (مثلاً: لمين الكود)", maxLength: 60 });
+  const add = el("button", { className: "primary", textContent: "ولّد كود جديد" });
+  add.onclick = async () => { add.disabled = true; await sb.rpc("create_invite", { uses_allowed: Number(n.value) || 1, memo: note.value }); showInvites(); };
+  openModal(el("h2", { className: "engrave", textContent: "أكواد الدعوة" }), error ? el("p", { className: "err", textContent: "ما قدرت أحمّل الأكواد" }) : "", ul,
+    el("small", { className: "sub", textContent: "عدد الاستخدامات" }), n, note, add, el("div", { className: "sheet" }, el("button", { textContent: "رجوع", onclick: () => $("settings").onclick() })));
+}
+(function () {
+  const m = /invite=([A-Za-z0-9-]+)/.exec(location.hash || "");
+  if (m) { setMode("signup"); $("f-invite").value = m[1].toUpperCase(); }
+})();
 
 // ---------- nav ----------
 function nav(tab) {
@@ -246,12 +351,18 @@ async function loadSummary() {
 }
 function sortConvs() {
   const t = (c) => new Date((summary[c.id] && summary[c.id].last_at) || c.created_at).getTime();
-  convs.sort((x, y) => t(y) - t(x));
+  const pin = (c) => (prefs[c.id]?.pinned ? 1 : 0);
+  convs.sort((x, y) => pin(y) - pin(x) || t(y) - t(x));
+}
+async function loadPrefs() {
+  const { data } = await sb.from("conv_prefs").select("*");
+  prefs = {};
+  (data || []).forEach((r) => (prefs[r.conversation_id] = { pinned: r.pinned, muted: r.muted }));
 }
 async function loadConvs() {
   if (!me) return;
   const [{ data: cs }, { data: ms }] = await Promise.all([sb.from("conversations").select("*"), sb.from("members").select("*")]);
-  await loadSummary();
+  await Promise.all([loadSummary(), loadPrefs()]);
   const byConv = {};
   (ms || []).forEach((m) => (byConv[m.conversation_id] ||= []).push(m.user_id));
   await cacheProfiles(Object.values(byConv).flat().filter((id) => !profiles[id]));
@@ -266,7 +377,7 @@ async function loadConvs() {
 // cheap refresh used every few seconds: new messages move chats to the top and bump unread counts
 async function refreshSummary() {
   if (!me) return;
-  await loadSummary();
+  await Promise.all([loadSummary(), loadPrefs()]);
   sortConvs();
   renderConvs();
 }
@@ -286,7 +397,7 @@ async function refreshProfiles() {
 }
 const unreadOf = (c) => (c.id === current ? 0 : (summary[c.id]?.unread || 0));
 function updateTitleBadge() {
-  const n = convs.reduce((a, c) => a + unreadOf(c), 0);
+  const n = convs.reduce((a, c) => a + (prefs[c.id]?.muted ? 0 : unreadOf(c)), 0);
   document.title = (n ? `(${n}) ` : "") + "Chat.ra";
 }
 function renderConvs() {
@@ -295,8 +406,8 @@ function renderConvs() {
     const u = unreadOf(c);
     const dot = c.kind !== "group" ? el("span", { className: "dot" + (isOnline(c.other) ? " on" : "") }) : "";
     const li = el("li", { className: "click" + (c.id === current ? " sel" : "") + (u ? " has-unread" : "") },
-      el("span", {}, (c.kind === "group" ? "👥 " : ""), dot, c.title));
-    if (u) li.append(el("span", { className: "unread", textContent: u > 99 ? "99+" : String(u) }));
+      el("span", {}, (prefs[c.id]?.pinned ? "📌 " : ""), (c.kind === "group" ? "👥 " : ""), dot, c.title, (prefs[c.id]?.muted ? " 🔕" : "")));
+    if (u) li.append(el("span", { className: "unread" + (prefs[c.id]?.muted ? " muted" : ""), textContent: u > 99 ? "99+" : String(u) }));
     li.onclick = () => openConv(c.id);
     ul.append(li);
   });
@@ -326,6 +437,43 @@ async function updateHeader(fetchFresh = true) {
   } else {
     $("chat-status").textContent = statusText(profiles[ids[0]]);
   }
+}
+$("conv-menu").onclick = () => {
+  const c = curConv(); if (!c) return;
+  const pr = prefs[c.id] || {};
+  const pin = el("button", { textContent: pr.pinned ? "📌 إلغاء التثبيت" : "📌 تثبيت المحادثة" });
+  pin.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_pinned: !pr.pinned }); await loadPrefs(); sortConvs(); renderConvs(); };
+  const mute = el("button", { textContent: pr.muted ? "🔔 إلغاء الكتم" : "🔕 كتم الإشعارات" });
+  mute.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_muted: !pr.muted }); await loadPrefs(); renderConvs(); };
+  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, pin, mute, el("button", { textContent: "إغلاق", onclick: closeModal })));
+};
+$("search-btn").onclick = () => {
+  searchOn = !searchOn;
+  $("search-bar").classList.toggle("hidden", !searchOn);
+  if (searchOn) $("search-input").focus(); else { $("search-input").value = ""; $("search-results").replaceChildren(); }
+};
+$("search-close").onclick = () => { searchOn = true; $("search-btn").onclick(); };
+let searchTimer = null;
+$("search-input").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 300); });
+async function runSearch() {
+  const q = $("search-input").value.trim(), ul = $("search-results");
+  ul.replaceChildren();
+  if (!current || q.length < 2) return;
+  const esc = q.replace(/[\\%_]/g, (ch) => "\\" + ch);
+  const cid = current;
+  const { data } = await sb.from("messages").select("id,sender_id,body,created_at").eq("conversation_id", cid).eq("kind", "text").is("deleted_at", null).ilike("body", `%${esc}%`).order("id", { ascending: false }).limit(30);
+  if (cid !== current) return;
+  await cacheProfiles((data || []).map((m) => m.sender_id).filter((id) => !profiles[id]));
+  if (!data || !data.length) { ul.append(el("li", { textContent: "ما لقيت شي" })); return; }
+  data.forEach((m) => {
+    const li = el("li", { className: "click" }, el("span", {}, el("b", { textContent: (m.sender_id === me.id ? "أنت" : profiles[m.sender_id]?.display_name || "؟") }), el("small", { textContent: m.body.slice(0, 80) })), el("small", { textContent: new Date(m.created_at).toLocaleDateString("ar", { day: "numeric", month: "short" }) }));
+    li.onclick = async () => {
+      let t = $("m-" + m.id);
+      for (let i = 0; i < 20 && !t; i++) { await fetchMsgs(); t = $("m-" + m.id); if (!t) break; }
+      if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1500); }
+    };
+    ul.append(li);
+  });
 }
 $("chat-info").onclick = () => {
   const c = curConv(); if (!c) return;
@@ -377,8 +525,10 @@ async function openConv(id) {
   $("msgs").replaceChildren();
   $("typing").textContent = "";
   $("sticker-panel").classList.add("hidden");
+  if (searchOn) $("search-btn").onclick();
   cancelVoice();
   setReply(null);
+  reacts = {};
   msgCache.clear();
   lastId = 0;
   otherRead = 0;
@@ -406,8 +556,34 @@ async function fetchMsgs() {
   }
   for (const m of data) { await addMsg(m); clearTyping(m.sender_id); }
   await syncDeleted(cid);
+  await syncEdits(cid);
+  await syncReactions(cid);
   await syncReads(cid);
   markRead(cid);
+}
+async function syncEdits(cid) {
+  const { data } = await sb.from("messages").select("id,body,edited_at").eq("conversation_id", cid).not("edited_at", "is", null).is("deleted_at", null).order("id", { ascending: false }).limit(60);
+  if (cid !== current || !data) return;
+  for (const r of data) {
+    const m = msgCache.get(r.id);
+    if (m && m.edited_at !== r.edited_at) {
+      Object.assign(m, { body: r.body, edited_at: r.edited_at });
+      const old = els.get(m.id);
+      if (old) { const nb = buildBubble(m); old.replaceWith(nb); els.set(m.id, nb); }
+    }
+  }
+}
+async function syncReactions(cid) {
+  const { data } = await sb.from("reactions").select("message_id,user_id,emoji").eq("conversation_id", cid);
+  if (cid !== current || !data) return;
+  const next = {};
+  data.forEach((r) => ((next[r.message_id] ||= {})[r.user_id] = r.emoji));
+  const changed = new Set();
+  for (const id of new Set([...Object.keys(next), ...Object.keys(reacts)])) {
+    if (JSON.stringify(next[id] || {}) !== JSON.stringify(reacts[id] || {})) changed.add(Number(id));
+  }
+  reacts = next;
+  changed.forEach((id) => { const m = msgCache.get(id), old = els.get(id); if (m && old) { const nb = buildBubble(m); old.replaceWith(nb); els.set(id, nb); } });
 }
 // messages deleted by their sender disappear for everyone
 async function syncDeleted(cid) {
@@ -491,9 +667,17 @@ function buildBubble(m) {
     a.onclick = (e) => e.stopPropagation();
     bubble.append(a);
   } else bubble.append(document.createTextNode(m.body));
-  const t = el("span", { className: "t", textContent: fmt(m.created_at) });
+  const t = el("span", { className: "t", textContent: (m.edited_at ? "معدّلة · " : "") + fmt(m.created_at) });
   if (mine && c && c.kind !== "group" && kind !== "deleted") { const k = el("span", { className: "tick", textContent: "✓" }); k.dataset.id = String(m.id); t.append(k); }
   bubble.append(t);
+  const rs = reacts[m.id];
+  if (rs && kind !== "deleted") {
+    const counts = {};
+    Object.values(rs).forEach((e) => (counts[e] = (counts[e] || 0) + 1));
+    const row = el("div", { className: "reacts" });
+    Object.entries(counts).forEach(([e, n]) => row.append(el("span", { className: "chip" + (rs[me.id] === e ? " mine" : ""), textContent: e + (n > 1 ? " " + n : "") })));
+    bubble.append(row);
+  }
   if (kind !== "deleted") bubble.onclick = () => messageMenu(msgCache.get(m.id) || m);
   return bubble;
 }
@@ -513,8 +697,16 @@ async function addMsg(m) {
 function messageMenu(m) {
   if (!m || m.deleted_at) return;
   const mine = m.sender_id === me.id;
+  const mineReact = reacts[m.id]?.[me.id];
+  const emojiRow = el("div", { className: "emoji-row" });
+  ["👍", "❤️", "😂", "😮", "😢", "🙏"].forEach((e) => emojiRow.append(el("button", { className: "emo" + (mineReact === e ? " sel" : ""), textContent: e, onclick: async () => {
+    closeModal();
+    await sb.rpc("react", { mid: m.id, e: mineReact === e ? null : e });
+    await syncReactions(current);
+  } })));
   const btns = [el("button", { className: "primary", textContent: "رد", onclick: () => { closeModal(); setReply(m); } })];
   if (m.kind === "text") btns.push(el("button", { textContent: "نسخ", onclick: async () => { try { await navigator.clipboard.writeText(m.body); } catch {} closeModal(); } }));
+  if (mine && m.kind === "text") btns.push(el("button", { textContent: "تعديل", onclick: () => editMessage(m) }));
   if (mine) {
     const del = el("button", { className: "danger", textContent: "حذف للجميع" });
     let armed = false;
@@ -530,7 +722,24 @@ function messageMenu(m) {
     btns.push(del);
   }
   btns.push(el("button", { textContent: "إلغاء", onclick: closeModal }));
-  openModal(el("div", { className: "quote" }, el("span", { textContent: snippet(m) })), el("div", { className: "sheet" }, ...btns));
+  openModal(emojiRow, el("div", { className: "quote" }, el("span", { textContent: snippet(m) })), el("div", { className: "sheet" }, ...btns));
+}
+function editMessage(m) {
+  const inp = el("input", { value: m.body, maxLength: 4000 });
+  const err = el("p", { className: "err" });
+  const save = el("button", { className: "primary", textContent: "حفظ" });
+  save.onclick = async () => {
+    const nb = inp.value.trim();
+    if (!nb) { err.textContent = "الرسالة فاضية"; return; }
+    if (nb === m.body) { closeModal(); return; }
+    save.disabled = true;
+    const { error } = await sb.rpc("edit_message", { mid: m.id, nb });
+    if (error) { err.textContent = "ما انعدلت"; save.disabled = false; return; }
+    closeModal();
+    await syncEdits(current);
+  };
+  openModal(el("h2", { className: "engrave", textContent: "تعديل الرسالة" }), inp, err, el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), save));
+  inp.focus();
 }
 function setReply(m) {
   replyTo = m;
@@ -775,7 +984,8 @@ function startLive() {
   stopLive();
   channel = sb.channel("live-" + me.id)
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) fetchMsgs(); refreshSummary(); })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) syncDeleted(current); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) { syncDeleted(current); syncEdits(current); } })
+    .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => { if (current) syncReactions(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => loadFriends())
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "members" }, () => loadConvs())
     .subscribe();
