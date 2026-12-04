@@ -291,8 +291,29 @@ async function showGroupInfo(c) {
     li.onclick = () => showProfile(p.id);
     ul.append(li);
   });
-  openModal(el("h2", { className: "engrave", textContent: c.name }), el("p", { className: "sub", textContent: `${c.members.length} أعضاء` }), ul,
-    el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  const parts = [el("h2", { className: "engrave", textContent: c.name }), el("p", { className: "sub", textContent: `${c.members.length} أعضاء` }), ul];
+  if (c.created_by === me.id) {
+    const cand = friends.filter((p) => !c.members.includes(p.id));
+    const msg = el("p", { className: "err" });
+    parts.push(el("h3", { textContent: "إضافة أعضاء" }));
+    const al = el("ul", { className: "list" });
+    if (!cand.length) al.append(el("li", { textContent: "كل أصحابك موجودين بالمجموعة" }));
+    cand.forEach((p) => {
+      const b = el("button", { className: "primary", textContent: "إضافة" });
+      b.onclick = async () => {
+        b.disabled = true;
+        const { error } = await sb.rpc("add_to_group", { cid: c.id, uid: p.id });
+        if (error) { msg.textContent = "ما قدرت أضيفه"; b.disabled = false; return; }
+        await loadConvs();
+        const nc = convs.find((x) => x.id === c.id);
+        if (nc) showGroupInfo(nc);
+      };
+      al.append(el("li", {}, el("span", {}, p.display_name, el("small", { textContent: "@" + p.username })), b));
+    });
+    parts.push(al, msg);
+  }
+  parts.push(el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  openModal(...parts);
 }
 
 async function openConv(id) {
