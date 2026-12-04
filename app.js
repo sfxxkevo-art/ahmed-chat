@@ -138,6 +138,7 @@ async function boot(user) {
   me = data;
   profiles[me.id] = me;
   $("me-name").textContent = me.display_name;
+  setMeAvatar();
   $("me-user").textContent = "@" + me.username;
   $("auth").classList.add("hidden");
   $("app").classList.remove("hidden", "in-chat");
@@ -232,6 +233,25 @@ $("settings").onclick = () => {
   const parts = [el("h2", { className: "engrave", textContent: "الإعدادات" })];
   const tb = el("button", { textContent: dark ? "☀️ الوضع الفضي (فاتح)" : "🌙 الوضع الداكن" });
   tb.onclick = () => { applyTheme(dark ? "light" : "dark"); closeModal(); };
+  const avRow = el("div", { className: "avatar-row" }, avatarNode(me, "big"),
+    el("div", { className: "grow" }, el("b", { textContent: "الصورة الشخصية" }), el("br"), el("small", { className: "sub", textContent: "بتظهر لأصحابك بالمحادثات والمجموعات" })));
+  const pb = el("button", { textContent: "🖼️ تغيير الصورة الشخصية" });
+  pb.onclick = () => { closeModal(); pickAvatar(); };
+  parts.push(avRow, pb);
+  if (me.avatar_path) {
+    const db = el("button", { className: "danger", textContent: "🗑️ إزالة الصورة" });
+    db.onclick = async () => {
+      db.disabled = true;
+      const old = me.avatar_path;
+      const { error } = await sb.from("profiles").update({ avatar_path: null }).eq("id", me.id);
+      if (error) { db.disabled = false; return; }
+      me.avatar_path = null; if (profiles[me.id]) profiles[me.id].avatar_path = null;
+      if (old) { try { await sb.storage.from("avatars").remove([old]); } catch {} }
+      setMeAvatar(); renderConvs(); renderFriendList();
+      closeModal();
+    };
+    parts.push(db);
+  }
   const rb = el("button", { textContent: "🔑 كود استرجاع جديد" });
   rb.onclick = () => showNewRecovery(false);
   parts.push(el("div", { className: "sheet" }, tb, rb));
@@ -283,6 +303,73 @@ async function showInvites() {
   openModal(el("h2", { className: "engrave", textContent: "أكواد الدعوة" }), error ? el("p", { className: "err", textContent: "ما قدرت أحمّل الأكواد" }) : "", ul,
     el("small", { className: "sub", textContent: "عدد الاستخدامات" }), n, note, add, el("div", { className: "sheet" }, el("button", { textContent: "رجوع", onclick: () => $("settings").onclick() })));
 }
+// ---------- profile picture ----------
+function pickAvatar() {
+  const inp = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp" });
+  inp.style.display = "none";
+  inp.onchange = () => { const f = inp.files && inp.files[0]; inp.remove(); if (f) cropAvatar(f); };
+  document.body.append(inp);
+  inp.click();
+}
+function cropAvatar(file) {
+  if (file.size > 8 * 1024 * 1024) { alert("الصورة كبيرة كتير، جرّب صورة أصغر"); return; }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const SIZE = 260;
+    const stage = el("div", { className: "crop-stage" });
+    const im = el("img", { className: "crop-img", alt: "" });
+    im.draggable = false; im.src = url;
+    stage.append(im);
+    const base = Math.max(SIZE / img.width, SIZE / img.height);
+    let scale = base, x = (SIZE - img.width * scale) / 2, y = (SIZE - img.height * scale) / 2;
+    const clamp = () => { const w = img.width * scale, h = img.height * scale; x = Math.min(0, Math.max(SIZE - w, x)); y = Math.min(0, Math.max(SIZE - h, y)); };
+    const apply = () => { im.style.width = img.width * scale + "px"; im.style.transform = `translate(${x}px,${y}px)`; };
+    apply();
+    let drag = null;
+    stage.addEventListener("pointerdown", (e) => { drag = { x: e.clientX - x, y: e.clientY - y }; try { stage.setPointerCapture(e.pointerId); } catch {} });
+    stage.addEventListener("pointermove", (e) => { if (!drag) return; x = e.clientX - drag.x; y = e.clientY - drag.y; clamp(); apply(); });
+    stage.addEventListener("pointerup", () => { drag = null; });
+    stage.addEventListener("pointercancel", () => { drag = null; });
+    const zoom = el("input", { type: "range" });
+    zoom.min = String(base); zoom.max = String(base * 4); zoom.step = String(base / 50); zoom.value = String(base);
+    zoom.style.width = "100%";
+    zoom.oninput = () => {
+      const s0 = scale, s1 = Number(zoom.value), cx = SIZE / 2;
+      x = cx - (cx - x) * (s1 / s0); y = cx - (cx - y) * (s1 / s0);
+      scale = s1; clamp(); apply();
+    };
+    const msg = el("p", { className: "err" });
+    const save = el("button", { className: "primary", textContent: "حفظ الصورة" });
+    save.onclick = async () => {
+      save.disabled = true; msg.textContent = "";
+      try {
+        const k = 256 / SIZE;
+        const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+        cv.getContext("2d").drawImage(img, x * k, y * k, img.width * scale * k, img.height * scale * k);
+        const blob = await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.85));
+        if (!blob) throw new Error("no blob");
+        const path = me.id + "/avatar-" + Date.now() + ".jpg";
+        const up = await sb.storage.from("avatars").upload(path, blob, { contentType: "image/jpeg" });
+        if (up.error) throw up.error;
+        const old = me.avatar_path;
+        const u2 = await sb.from("profiles").update({ avatar_path: path }).eq("id", me.id);
+        if (u2.error) throw u2.error;
+        me.avatar_path = path; if (profiles[me.id]) profiles[me.id].avatar_path = path;
+        if (old) { try { await sb.storage.from("avatars").remove([old]); } catch {} }
+        URL.revokeObjectURL(url);
+        setMeAvatar(); renderConvs(); renderFriendList(); if (current) updateHeader(false);
+        closeModal();
+      } catch (ex) { msg.textContent = "ما قدرت أرفع الصورة، جرّب مرة تانية"; save.disabled = false; }
+    };
+    openModal(el("h2", { className: "engrave", textContent: "قصّ الصورة" }), stage,
+      el("small", { className: "sub", textContent: "اسحب الصورة وكبّرها أو صغّرها حتى تضبط" }), zoom, msg,
+      el("div", { className: "sheet" }, save, el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } })));
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); alert("هالملف مو صورة صالحة"); };
+  img.src = url;
+}
+
 (function () {
   const m = /invite=([A-Za-z0-9-]+)/.exec(location.hash || "");
   if (m) { setMode("signup"); $("f-invite").value = m[1].toUpperCase(); }
@@ -315,13 +402,13 @@ async function loadFriends() {
   const rl = $("req-list"); rl.replaceChildren();
   incoming.forEach((r) => {
     const p = profiles[r.requester]; if (!p) return;
-    rl.append(el("li", {}, el("span", {}, p.display_name, el("small", { textContent: "@" + p.username })),
+    rl.append(el("li", {}, avatarNode(p), el("span", { className: "grow" }, p.display_name, el("small", { textContent: "@" + p.username })),
       el("span", {}, el("button", { className: "primary", textContent: "قبول", onclick: async () => { await sb.from("friendships").update({ status: "accepted" }).eq("id", r.id); loadFriends(); } }),
         " ", el("button", { className: "ghost", textContent: "رفض", onclick: async () => { await sb.from("friendships").delete().eq("id", r.id); loadFriends(); } }))));
   });
   outgoing.forEach((r) => {
     const p = profiles[r.addressee]; if (!p) return;
-    rl.append(el("li", {}, el("span", {}, p.display_name, el("small", { textContent: "@" + p.username })), el("small", { textContent: "بانتظار القبول" })));
+    rl.append(el("li", {}, avatarNode(p), el("span", { className: "grow" }, p.display_name, el("small", { textContent: "@" + p.username })), el("small", { textContent: "بانتظار القبول" })));
   });
   const badge = $("badge");
   badge.textContent = incoming.length; badge.classList.toggle("hidden", !incoming.length);
@@ -332,7 +419,8 @@ function renderFriendList() {
   const fl = $("friend-list"); fl.replaceChildren();
   friends.forEach((p) => {
     const li = el("li", { className: "click" },
-      el("span", {}, el("span", { className: "dot" + (isOnline(p) ? " on" : "") }), p.display_name, el("small", { textContent: "@" + p.username })),
+      avatarNode(p),
+      el("span", { className: "grow" }, el("span", { className: "dot" + (isOnline(p) ? " on" : "") }), p.display_name, el("small", { textContent: "@" + p.username })),
       el("button", { className: "primary", textContent: "راسل", onclick: (e) => { e.stopPropagation(); openDirect(p.id); } }));
     li.onclick = () => showProfile(p.id);
     fl.append(li);
@@ -389,6 +477,7 @@ async function showProfile(uid) {
   }
   actions.append(el("button", { textContent: "إغلاق", onclick: closeModal }));
   openModal(
+    el("div", { className: "center" }, avatarNode(p, "big")),
     el("h2", { className: "engrave", textContent: p.display_name }),
     el("p", { className: "sub", textContent: "@" + p.username }),
     el("p", {}, el("span", { className: "dot" + (isOnline(profiles[uid]) ? " on" : "") }), statusText(profiles[uid])),
@@ -457,8 +546,10 @@ function renderConvs() {
   convs.forEach((c) => {
     const u = unreadOf(c);
     const dot = c.kind !== "group" ? el("span", { className: "dot" + (isOnline(c.other) ? " on" : "") }) : "";
+    const av = c.kind === "group" ? el("span", { className: "avatar grp", textContent: "👥" }) : avatarNode(c.other);
     const li = el("li", { className: "click" + (c.id === current ? " sel" : "") + (u ? " has-unread" : "") },
-      el("span", {}, (prefs[c.id]?.pinned ? "📌 " : ""), (c.kind === "group" ? "👥 " : ""), dot, c.title, (prefs[c.id]?.muted ? " 🔕" : "")));
+      av,
+      el("span", { className: "grow" }, (prefs[c.id]?.pinned ? "📌 " : ""), dot, c.title, (prefs[c.id]?.muted ? " 🔕" : "")));
     if (u) li.append(el("span", { className: "unread" + (prefs[c.id]?.muted ? " muted" : ""), textContent: u > 99 ? "99+" : String(u) }));
     li.onclick = () => openConv(c.id);
     ul.append(li);
@@ -486,8 +577,10 @@ async function updateHeader(fetchFresh = true) {
   if (c.kind === "group") {
     const on = ids.filter((id) => isOnline(profiles[id])).length;
     $("chat-status").textContent = `${c.members.length} أعضاء` + (on ? ` · ${on} متصل` : "");
+    $("chat-avatar").replaceChildren(el("span", { className: "avatar grp", textContent: "👥" }));
   } else {
     $("chat-status").textContent = statusText(profiles[ids[0]]);
+    $("chat-avatar").replaceChildren(avatarNode(profiles[ids[0]]));
   }
 }
 $("conv-menu").onclick = () => {
@@ -539,7 +632,8 @@ async function showGroupInfo(c) {
   const ul = el("ul", { className: "list" });
   c.members.map((id) => profiles[id]).filter(Boolean).forEach((p) => {
     const li = el("li", { className: "click" },
-      el("span", {}, el("span", { className: "dot" + (isOnline(p) ? " on" : "") }), p.display_name + (p.id === me.id ? " (أنت)" : ""),
+      avatarNode(p),
+      el("span", { className: "grow" }, el("span", { className: "dot" + (isOnline(p) ? " on" : "") }), p.display_name + (p.id === me.id ? " (أنت)" : ""),
         el("small", { textContent: "@" + p.username + " · " + statusText(p) })));
     li.onclick = () => showProfile(p.id);
     ul.append(li);
@@ -683,6 +777,21 @@ async function signedUrl(path, bucket = "stickers") {
   return data.signedUrl;
 }
 
+// round profile picture; falls back to the first letter of the name
+function avatarNode(p, cls = "") {
+  const node = el("span", { className: ("avatar " + cls).trim() });
+  if (p && p.avatar_path) {
+    const img = el("img", { alt: "" });
+    signedUrl(p.avatar_path, "avatars").then((u) => { if (u) img.src = u; });
+    node.append(img);
+  } else {
+    node.classList.add("empty");
+    node.textContent = ((p && p.display_name) || "؟").trim().slice(0, 1);
+  }
+  return node;
+}
+function setMeAvatar() { const n = $("me-avatar"); if (n && me) n.replaceChildren(avatarNode(me, "sm")); }
+
 const snippet = (m) => (!m || m.deleted_at) ? "رسالة محذوفة" : m.kind === "sticker" ? "🏷️ ملصق" : m.kind === "image" ? "🖼️ صورة" + (m.body ? " " + m.body : "") : m.kind === "voice" ? "🎤 رسالة صوتية" : m.body;
 
 function buildBubble(m) {
@@ -691,7 +800,7 @@ function buildBubble(m) {
   const kind = m.deleted_at ? "deleted" : m.kind;
   const cls = "m" + (mine ? " mine" : "") + (kind === "sticker" ? " stk" : kind === "image" ? " img" : kind === "deleted" ? " deleted" : "");
   const bubble = el("div", { className: cls, id: "m-" + m.id });
-  if (!mine && c && c.kind === "group") bubble.append(el("span", { className: "who", textContent: profiles[m.sender_id]?.display_name || "؟" }));
+  if (!mine && c && c.kind === "group") bubble.append(el("span", { className: "who" }, avatarNode(profiles[m.sender_id], "xs"), profiles[m.sender_id]?.display_name || "؟"));
   if (m.reply_to && kind !== "deleted") {
     const ref = msgCache.get(m.reply_to);
     const q = el("div", { className: "quote" }, el("b", { textContent: ref ? (ref.sender_id === me.id ? "أنت" : profiles[ref.sender_id]?.display_name || "؟") : "" }), el("span", { textContent: snippet(ref) }));
