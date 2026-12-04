@@ -25,7 +25,7 @@ jobs:
         run: |
           mkdir app && cd app
           npm init -y
-          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/local-notifications@6
           mkdir www
           cp ../index.html ../app.js ../media.js ../stickers.js ../deco.js ../config.js ../style.css ../manifest.webmanifest www/
           cp ../1-icon-512.png ../2-icon-192.png ../3-apple-touch-icon.png ../4-favicon-64.png www/
@@ -42,6 +42,7 @@ jobs:
           }
           JSON
           npx cap add android
+          npx cap sync android
           echo "${{ secrets.CHATRA_KEYSTORE_B64 }}" | base64 -d > android/keystore.jks
           ls -la android/keystore.jks
           cat >> android/app/build.gradle <<'GRADLE'
@@ -65,8 +66,9 @@ jobs:
           }
           GRADLE
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' "$M"
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" />#' "$M"
           grep -c RECORD_AUDIO "$M"
+          grep -c POST_NOTIFICATIONS "$M"
           sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
           cd ..
           R=app/android/app/src/main/res
@@ -92,4 +94,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/android/app/build/outputs/apk/release/app-release.apk chat-ra.apk
-          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Release APK signed with the persistent Chat.ra key (same signature every build, versionCode ${{ github.run_number }}). Bundles the web app inside (does not need the website). Asks for microphone permission. Installs as an update over any APK signed with this key - no uninstall needed."
+          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Release APK signed with the persistent Chat.ra key (same signature every build, versionCode ${{ github.run_number }}). Bundles the web app inside (does not need the website). Asks for microphone permission when recording and notification permission on first alert; notifications show on the lock screen with a direct-reply action (works while the app is in background, no Firebase). Installs as an update over any APK signed with this key - no uninstall needed."
