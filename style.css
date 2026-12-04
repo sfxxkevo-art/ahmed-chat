@@ -266,3 +266,9 @@ html[data-theme=dark] .screen{background:rgba(5,9,20,.6)}
 @media(min-width:701px){
   #main.chat-flip #chat{animation:paneIn .24s cubic-bezier(.2,.8,.25,1)}
 }
+
+/* stage A: delivery tick state, star marker, blocked note */
+.tick.dlv { opacity: .85; }
+.star-ico { display: inline-flex; margin-inline-end: 3px; }
+.star-ico svg { width: 11px; height: 11px; color: #E7A33E; }
+.blocked-note { text-align: center; padding: 13px 16px; font-size: 13px; opacity: .75; margin: 0; }
