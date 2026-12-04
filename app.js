@@ -287,7 +287,7 @@ async function refreshProfiles() {
 const unreadOf = (c) => (c.id === current ? 0 : (summary[c.id]?.unread || 0));
 function updateTitleBadge() {
   const n = convs.reduce((a, c) => a + unreadOf(c), 0);
-  document.title = (n ? `(${n}) ` : "") + "دردشة";
+  document.title = (n ? `(${n}) ` : "") + "Chat.ra";
 }
 function renderConvs() {
   const ul = $("chat-list"); ul.replaceChildren();
