@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "635873628335",
+    "project_id": "chatra-862e1",
+    "storage_bucket": "chatra-862e1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:635873628335:android:61e08123e644ab357fc45a",
+        "android_client_info": {
+          "package_name": "com.ahmedchat.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAgsiI8XYOaHgFCDNhVIjFZYg-Ht1Ay23w"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
