@@ -118,7 +118,7 @@ function showAuth() {
 async function boot(user) {
   if (me && me.id === user.id) return;
   const { data, error } = await sb.from("profiles").select("*").eq("id", user.id).single();
-  if (error || !data) { $("auth-err").textContent = "ما قدرت أحمّل الحساب"; return; }
+  if (error || !data) { await sb.auth.signOut(); showAuth(); $("auth-err").textContent = "انتهت الجلسة. سجّل دخول من جديد."; return; }
   me = data;
   profiles[me.id] = me;
   $("me-name").textContent = me.display_name;
