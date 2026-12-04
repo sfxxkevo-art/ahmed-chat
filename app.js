@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import { makeSticker } from "./stickers.js";
 import { decorate } from "./deco.js";
-import { compressImage, Recorder, baseMime, extOf, MAX_VOICE_SECS } from "./media.js";
+import { compressImage, Recorder, baseMime, extOf, MAX_VOICE_SECS, voiceErrorText } from "./media.js";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = (id) => document.getElementById(id);
@@ -599,6 +599,10 @@ function cancelVoice() {
   if (voice) { URL.revokeObjectURL(voice.url); voice = null; }
   voiceUI("idle");
 }
+function voiceFallback(reason) {
+  $("voice-file-btn").classList.remove("hidden");
+  alert(reason + "\n\nإذا ما زبط، استخدم زر 🎙️ اللي ظهر جنب المايك: بيسجّل من تطبيق الصوت تبع الجوال.");
+}
 $("mic-btn").onclick = async () => {
   if (!current || recorder) return;
   recorder = new Recorder();
@@ -606,7 +610,7 @@ $("mic-btn").onclick = async () => {
     await recorder.start((s) => { $("rec-time").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); });
   } catch (ex) {
     recorder = null;
-    alert(ex.message === "unsupported" ? "المتصفح ما بيدعم التسجيل" : "ما قدرت أستخدم المايك. تأكد من الإذن.");
+    voiceFallback(voiceErrorText(ex.code || ex.message));
     return;
   }
   recorder.onMax = () => $("rec-stop").onclick();
@@ -614,6 +618,22 @@ $("mic-btn").onclick = async () => {
   voiceUI("rec");
 };
 $("rec-cancel").onclick = cancelVoice;
+// fallback: record with the phone's own recorder app, then send the file
+$("voice-file").onchange = (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f || !current) return;
+  if (f.size > 5 * 1024 * 1024) { alert("الملف أكبر من 5 ميجا. سجّل مقطع أقصر."); return; }
+  if (recorder) { recorder.cancel(); recorder = null; }
+  if (voice) URL.revokeObjectURL(voice.url);
+  voice = { blob: f, secs: 0, mime: f.type || "audio/webm", url: URL.createObjectURL(f) };
+  $("vp-audio").src = voice.url;
+  $("vp-audio").onloadedmetadata = () => {
+    const d = $("vp-audio").duration;
+    if (voice && isFinite(d) && d > 0) voice.secs = Math.max(1, Math.round(d));
+  };
+  voiceUI("prev");
+};
 $("rec-stop").onclick = async () => {
   if (!recorder) return;
   const r = recorder; recorder = null;
