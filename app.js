@@ -17,6 +17,7 @@ const lastMarked = {};
 const lastDlv = {};              // conversation id -> last delivery marker sent
 let iBlocked = new Set(), blockedMe = new Set();
 let stars = new Set();           // message ids I starred
+let pollsCache = {}, votesCache = {}; // message id -> poll options / {userId: optionIdx}
 let drafts = {};
 try { drafts = JSON.parse(localStorage.getItem("chatra_drafts") || "{}") || {}; } catch { drafts = {}; }
 function saveDrafts() { try { localStorage.setItem("chatra_drafts", JSON.stringify(drafts)); } catch {} }
@@ -152,6 +153,7 @@ async function boot(user) {
   await Promise.all([loadFriends(), loadConvs(), loadBlocks(), loadStars()]);
   startLive();
   resyncPush();
+  registerPush();
   lnInit();
   if (lnPendingOpen) { const id = lnPendingOpen; lnPendingOpen = null; openConv(id); }
   if (lnPendingReply) { const r = lnPendingReply; lnPendingReply = null; quickReply(r.cid, r.t); }
@@ -161,7 +163,7 @@ async function boot(user) {
 
 // ---------- settings (local, per device) ----------
 function loadSettings() {
-  const def = { autodl: true, dl: { image: true, sticker: true, voice: true }, sound: true, theme: "auto", font: "m" };
+  const def = { autodl: true, dl: { image: true, sticker: true, voice: true, location: true }, sound: true, theme: "auto", font: "m" };
   let s = {};
   try { s = JSON.parse(localStorage.getItem("settings") || "{}") || {}; } catch {}
   try { const old = localStorage.getItem("theme"); if (old && !s.theme) s.theme = old === "dark" ? "dark" : "light"; } catch {}
@@ -313,7 +315,7 @@ async function quickReply(cid, body) {
   if (current === cid) fetchMsgs();
   refreshSummary();
 }
-function kindLabel(k) { return k === "image" ? "صورة" : k === "video" ? "فيديو" : k === "voice" ? "رسالة صوتية" : k === "sticker" ? "ملصق" : "رسالة جديدة"; }
+function kindLabel(k) { return k === "image" ? "صورة" : k === "video" ? "فيديو" : k === "voice" ? "رسالة صوتية" : k === "sticker" ? "ملصق" : k === "file" ? "ملف" : k === "location" ? "موقع" : k === "poll" ? "استطلاع" : "رسالة جديدة"; }
 async function notifyMsg(m) {
   const L = LN();
   if (!L || !me || m.sender_id === me.id) return;
@@ -583,8 +585,39 @@ $("fab").onclick = () => {
       el("button", { textContent: "مجموعة جديدة", onclick: () => { closeModal(); openNewGroup(); } }),
       el("button", { textContent: "إلغاء", onclick: closeModal })));
 };
-let chatQuery = "", chipFilter = "all";
-$("chat-filter").addEventListener("input", () => { chatQuery = $("chat-filter").value.trim(); renderConvs(); });
+let chatQuery = "", chipFilter = "all", gsTimer = null;
+$("chat-filter").addEventListener("input", () => {
+  chatQuery = $("chat-filter").value.trim();
+  renderConvs();
+  clearTimeout(gsTimer); gsTimer = setTimeout(globalSearch, 400);
+});
+async function globalSearch() {
+  const q = chatQuery, ul = $("global-results");
+  if (!ul) return;
+  ul.replaceChildren();
+  if (!me || q.length < 2) { ul.classList.add("hidden"); return; }
+  const esc = q.replace(/[\\%_]/g, (ch) => "\\" + ch);
+  const { data } = await sb.from("messages").select("id,conversation_id,sender_id,body").eq("kind", "text").is("deleted_at", null).ilike("body", `%${esc}%`).order("id", { ascending: false }).limit(15);
+  if (q !== chatQuery) return;
+  if (!data || !data.length) { ul.classList.add("hidden"); return; }
+  await cacheProfiles(data.map((m) => m.sender_id).filter((id) => !profiles[id]));
+  ul.append(el("li", { className: "gs-head", textContent: "بالرسايل:" }));
+  data.forEach((m) => {
+    const c = convs.find((x) => x.id === m.conversation_id);
+    const li = el("li", { className: "click" }, el("span", { className: "grow" },
+      el("span", { textContent: m.body.slice(0, 80) }),
+      el("small", { textContent: (c ? c.title : "") + " · " + (m.sender_id === me.id ? "أنت" : profiles[m.sender_id]?.display_name || "") })));
+    li.onclick = async () => {
+      ul.classList.add("hidden");
+      openConv(m.conversation_id);
+      let t = null;
+      for (let i = 0; i < 25 && !t; i++) { await fetchMsgs(); t = $("m-" + m.id); if (!t) await new Promise((r) => setTimeout(r, 150)); }
+      if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1500); }
+    };
+    ul.append(li);
+  });
+  ul.classList.remove("hidden");
+}
 document.querySelectorAll(".chip-f").forEach((b) => (b.onclick = () => {
   chipFilter = b.dataset.f;
   document.querySelectorAll(".chip-f").forEach((x) => x.classList.toggle("active", x === b));
@@ -784,6 +817,9 @@ function listSnippet(s) {
   else if (s.last_kind === "sticker") txt = "ملصق";
   else if (s.last_kind === "image") txt = "صورة";
   else if (s.last_kind === "voice") txt = "رسالة صوتية";
+  else if (s.last_kind === "file") txt = "ملف";
+  else if (s.last_kind === "location") txt = "موقع";
+  else if (s.last_kind === "poll") txt = "استطلاع";
   else txt = s.last_body || "";
   if (txt.length > 60) txt = txt.slice(0, 60) + "…";
   return txt;
@@ -873,7 +909,11 @@ $("conv-menu").onclick = () => {
   mute.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_muted: !pr.muted }); await loadPrefs(); renderConvs(); };
   const arch = el("button", { textContent: pr.archived ? "إلغاء الأرشفة" : "أرشفة المحادثة" });
   arch.onclick = async () => { closeModal(); await sb.rpc("set_pref", { cid: c.id, p_archived: !pr.archived }); await loadPrefs(); sortConvs(); renderConvs(); };
-  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, pin, mute, arch, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  const dis = el("button", { textContent: "رسايل مؤقتة" + (c.disappear_seconds ? " (" + disLabel(c.disappear_seconds) + ")" : "") });
+  dis.onclick = () => showDisappear(c);
+  const sch = el("button", { textContent: "جدولة رسالة" });
+  sch.onclick = () => showScheduler(c);
+  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, pin, mute, arch, dis, sch, el("button", { textContent: "إغلاق", onclick: closeModal })));
 };
 $("search-btn").onclick = () => {
   searchOn = !searchOn;
@@ -1031,6 +1071,7 @@ async function openConv(id) {
   cancelVoice();
   setReply(null);
   reacts = {};
+  pollsCache = {}; votesCache = {};
   msgCache.clear();
   lastId = 0;
   otherRead = 0;
@@ -1072,10 +1113,20 @@ async function fetchMsgs() {
   await syncDeleted(cid);
   await syncEdits(cid);
   await syncReactions(cid);
+  await syncPolls(cid);
   await syncReads(cid);
   await syncDelivered(cid);
   markRead(cid);
   if (lastId) markDelivered(cid, lastId);
+}
+async function syncPolls(cid) {
+  const { data: ps } = await sb.from("polls").select("*").eq("conversation_id", cid);
+  const pm = {}; (ps || []).forEach((p) => (pm[p.message_id] = p.options));
+  const { data: vs } = await sb.from("poll_votes").select("*");
+  const vm = {}; (vs || []).forEach((v) => { if (pm[v.message_id]) (vm[v.message_id] ||= {})[v.user_id] = v.option_idx; });
+  if (JSON.stringify(pm) === JSON.stringify(pollsCache) && JSON.stringify(vm) === JSON.stringify(votesCache)) return;
+  pollsCache = pm; votesCache = vm;
+  Object.keys(pm).forEach((id) => { const m = msgCache.get(Number(id)), old = els.get(Number(id)); if (m && old) { const nb = buildBubble(m); old.replaceWith(nb); els.set(m.id, nb); } });
 }
 async function syncEdits(cid) {
   const { data } = await sb.from("messages").select("id,body,edited_at").eq("conversation_id", cid).not("edited_at", "is", null).is("deleted_at", null).order("id", { ascending: false }).limit(60);
@@ -1177,11 +1228,51 @@ function avatarNode(p, cls = "") {
 }
 // settings page re-renders itself on open; avatar changes trigger a refresh if it is visible
 
-const snippet = (m) => (!m || m.deleted_at) ? "رسالة محذوفة" : m.kind === "sticker" ? "ملصق" : m.kind === "image" ? "صورة" + (m.body ? " " + m.body : "") : m.kind === "voice" ? "رسالة صوتية" : m.body;
+const snippet = (m) => (!m || m.deleted_at) ? "رسالة محذوفة" : m.kind === "sticker" ? "ملصق" : m.kind === "image" ? "صورة" + (m.body ? " " + m.body : "") : m.kind === "voice" ? "رسالة صوتية" : m.kind === "file" ? "ملف: " + (m.body || "").split(" · ")[0] : m.kind === "location" ? "موقع" : m.kind === "poll" ? "استطلاع: " + m.body : m.body;
+const fmtSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + " ميجا" : Math.max(1, Math.round(b / 1024)) + " كيلو";
 const SVG_USERS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.6"/><path d="M18.5 14.6c1.9.8 3 2.4 3 4.4"/></svg>';
 const SVG_PIN = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 3h6v2l-1 1v4l3 3v1H7v-1l3-3V6L9 5V3z"/><rect x="11" y="14" width="2" height="7" rx="1"/></svg>';
 const SVG_MUTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
 const SVG_STAR = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg>';
+const SVG_DOC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7.5z"/><path d="M14 2.5v5h5.5"/><line x1="8.5" y1="12.5" x2="15.5" y2="12.5"/><line x1="8.5" y1="16" x2="13" y2="16"/></svg>';
+const SVG_TIMER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+const URL_SPLIT = /(https?:\/\/[^\s<>"']+)/g;
+const URL_ONE = /^https?:\/\/[^\s<>"']+$/;
+function richText(body, c) {
+  const frag = document.createDocumentFragment();
+  (body || "").split(URL_SPLIT).forEach((part) => {
+    if (URL_ONE.test(part)) {
+      const a = el("a", { className: "lnk", href: part, target: "_blank", rel: "noopener", textContent: part.length > 45 ? part.slice(0, 45) + "…" : part });
+      a.onclick = (e) => e.stopPropagation();
+      frag.append(a);
+    } else if (part) {
+      part.split(/(@[a-z0-9_]{2,})/gi).forEach((w) => {
+        if (/^@[a-z0-9_]{2,}$/i.test(w) && c && c.kind === "group") frag.append(el("span", { className: "mention", textContent: w }));
+        else if (w) frag.append(document.createTextNode(w));
+      });
+    }
+  });
+  return frag;
+}
+function pollNode(m) {
+  const opts = pollsCache[m.id] || [];
+  const votes = votesCache[m.id] || {};
+  const counts = opts.map((_, i) => Object.values(votes).filter((v) => v === i).length);
+  const total = Object.keys(votes).length;
+  const box = el("div", { className: "poll", onclick: (e) => e.stopPropagation() }, el("b", { textContent: m.body }));
+  opts.forEach((o, i) => {
+    const my = votes[me.id] === i;
+    const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+    const row = el("button", { className: "pollopt" + (my ? " my" : ""), type: "button" },
+      el("span", { className: "pollbar", style: `width:${pct}%` }),
+      el("span", { className: "polltxt", textContent: o }),
+      el("span", { className: "pollnum", textContent: counts[i] ? String(counts[i]) : "" }));
+    row.onclick = async () => { await sb.rpc("vote_poll", { mid: m.id, idx: i }); await syncPolls(current); };
+    box.append(row);
+  });
+  box.append(el("small", { className: "pollmeta", textContent: total ? `${total} صوت` : "اضغط عالخيار للتصويت" }));
+  return box;
+}
 function grpAvatar() { const s = el("span", { className: "avatar grp" }); s.innerHTML = SVG_USERS; return s; }
 function grpAvatarNode(c, cls = "") {
   const node = el("span", { className: ("avatar grp " + cls).trim() });
@@ -1231,7 +1322,8 @@ function buildBubble(m) {
   const mine = m.sender_id === me.id;
   const c = curConv();
   const kind = m.deleted_at ? "deleted" : m.kind;
-  const cls = "m" + (mine ? " mine" : "") + (kind === "sticker" ? " stk" : kind === "image" ? " img" : kind === "deleted" ? " deleted" : "");
+  const mentioned = (m.mentions || []).includes(me.id);
+  const cls = "m" + (mine ? " mine" : "") + (mentioned ? " mentioned" : "") + (kind === "sticker" ? " stk" : kind === "image" ? " img" : kind === "deleted" ? " deleted" : "");
   const bubble = el("div", { className: cls, id: "m-" + m.id });
   if (!mine && c && c.kind === "group") bubble.append(el("span", { className: "who" }, avatarNode(profiles[m.sender_id], "xs"), profiles[m.sender_id]?.display_name || "؟"));
   if (m.reply_to && kind !== "deleted") {
@@ -1253,8 +1345,39 @@ function buildBubble(m) {
   } else if (kind === "voice") {
     const secs = Math.max(0, parseInt(m.body) || 0);
     bubble.append(dlOn("voice") ? voiceNode(m) : dlPlaceholder("رسالة صوتية" + (secs ? ` (${fmtSecs(secs)})` : "") + " — اضغط للتحميل", () => voiceNode(m)));
-  } else bubble.append(document.createTextNode(m.body));
+  } else if (kind === "file") {
+    const ico = el("i", { className: "fileico" }); ico.innerHTML = SVG_DOC;
+    const card = el("button", { className: "filecard", type: "button" }, ico,
+      el("span", { className: "grow" }, el("b", { textContent: (m.body || "").split(" · ")[0] || "ملف" }), el("small", { textContent: (m.body || "").split(" · ")[1] || "اضغط للفتح" })));
+    card.onclick = async (e) => { e.stopPropagation(); const u = await signedUrl(m.media_path, "media"); if (u) window.open(u, "_blank"); };
+    bubble.append(card);
+  } else if (kind === "location") {
+    const [lat, lon] = (m.body || "").split(",");
+    const make = () => {
+      const wrap = el("div", { className: "locwrap" });
+      const ifr = el("iframe", { className: "locmap", loading: "lazy" });
+      ifr.src = `https://www.openstreetmap.org/export/embed.html?bbox=${+lon - 0.005},${+lat - 0.003},${+lon + 0.005},${+lat + 0.003}&layer=mapnik&marker=${lat},${lon}`;
+      const a = el("a", { className: "loclink", href: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`, target: "_blank", rel: "noopener", textContent: "افتح بالخريطة" });
+      a.onclick = (e) => e.stopPropagation();
+      wrap.append(ifr, a);
+      return wrap;
+    };
+    bubble.append(dlOn("location") ? make() : dlPlaceholder("موقع — اضغط للعرض", make));
+  } else if (kind === "poll") {
+    bubble.append(pollNode(m));
+  } else {
+    bubble.append(richText(m.body, c));
+    if (m.link_preview) {
+      const lp = m.link_preview;
+      const card = el("a", { className: "lpcard", href: lp.url || "#", target: "_blank", rel: "noopener" },
+        el("span", { className: "lpbody" }, el("b", { textContent: lp.title || lp.url || "" }), lp.desc ? el("small", { textContent: lp.desc }) : ""));
+      if (lp.image) { const im = el("img", { className: "lpimg", alt: "" }); im.src = lp.image; card.prepend(im); }
+      card.onclick = (e) => e.stopPropagation();
+      bubble.append(card);
+    }
+  }
   const t = el("span", { className: "t", textContent: (m.edited_at ? "معدّلة · " : "") + fmt(m.created_at) });
+  if (m.expires_at && kind !== "deleted") { const x = el("i", { className: "exp-ico" }); x.innerHTML = SVG_TIMER; t.prepend(x); }
   if (mine && c && c.kind !== "group" && kind !== "deleted") { const k = el("span", { className: "tick", textContent: "✓" }); k.dataset.id = String(m.id); t.append(k); }
   if (stars.has(m.id) && kind !== "deleted") { const s = el("i", { className: "star-ico" }); s.innerHTML = SVG_STAR; t.prepend(s); }
   bubble.append(t);
@@ -1273,6 +1396,7 @@ function buildBubble(m) {
 async function addMsg(m) {
   if (m.id <= lastId) return;
   lastId = m.id;
+  if (m.expires_at && new Date(m.expires_at).getTime() < Date.now()) return;   // expired disappearing message
   const box = $("msgs");
   const bubble = buildBubble(m);
   els.set(m.id, bubble);
@@ -1293,7 +1417,7 @@ function messageMenu(m) {
     await syncReactions(current);
   } })));
   const btns = [el("button", { className: "primary", textContent: "رد", onclick: () => { closeModal(); setReply(m); } })];
-  btns.push(el("button", { textContent: "إعادة توجيه", onclick: () => forwardPicker(m) }));
+  if (m.kind !== "poll") btns.push(el("button", { textContent: "إعادة توجيه", onclick: () => forwardPicker(m) }));
   btns.push(el("button", { textContent: stars.has(m.id) ? "إزالة النجمة" : "حفظ بنجمة", onclick: async () => {
     const on = !stars.has(m.id);
     closeModal();
@@ -1349,7 +1473,11 @@ async function forwardMsg(m, cid) {
     const { error } = await sb.from("messages").insert({ conversation_id: cid, sender_id: me.id, body: "", kind: "sticker", sticker_path: m.sticker_path });
     return error;
   }
-  if ((m.kind === "image" || m.kind === "voice") && m.media_path) {
+  if (m.kind === "location") {
+    const { error } = await sb.from("messages").insert({ conversation_id: cid, sender_id: me.id, body: m.body, kind: "location" });
+    return error;
+  }
+  if ((m.kind === "image" || m.kind === "voice" || m.kind === "file") && m.media_path) {
     const ext = m.media_path.split(".").pop();
     const np = `${cid}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const cp = await sb.storage.from("media").copy(m.media_path, np);
@@ -1359,6 +1487,49 @@ async function forwardMsg(m, cid) {
     return null;
   }
   return new Error("unsupported");
+}
+const disLabel = (s) => s === 3600 ? "ساعة" : s === 86400 ? "24 ساعة" : s === 604800 ? "أسبوع" : "";
+function showDisappear(c) {
+  const mk = (label, secs) => el("button", { textContent: label, onclick: async () => {
+    closeModal();
+    const { error } = await sb.rpc("set_disappear", { cid: c.id, secs });
+    if (!error) await loadConvs();
+  } });
+  openModal(el("h2", { className: "engrave", textContent: "رسايل مؤقتة" }),
+    el("p", { className: "sub", textContent: "الرسايل الجديدة بتنحذف للجميع بعد المدة اللي بتختارها." }),
+    el("div", { className: "sheet" }, mk("طافي", null), mk("بعد ساعة", 3600), mk("بعد 24 ساعة", 86400), mk("بعد أسبوع", 604800), el("button", { textContent: "إلغاء", onclick: closeModal })));
+}
+function showScheduler(c) {
+  const ta = el("textarea", { rows: 3, maxLength: 4000, placeholder: "الرسالة اللي بدك تبعتها" });
+  const dt = el("input", { type: "datetime-local" });
+  const err = el("p", { className: "err" });
+  const list = el("ul", { className: "list" });
+  const reload = async () => {
+    list.replaceChildren();
+    const { data } = await sb.from("scheduled_messages").select("*").eq("conversation_id", c.id).is("sent_at", null).order("send_at");
+    if (!data || !data.length) { list.append(el("li", { textContent: "ما في رسايل مجدولة" })); return; }
+    data.forEach((s) => {
+      const del = el("button", { className: "danger", textContent: "إلغاء" });
+      del.onclick = async () => { await sb.rpc("cancel_scheduled", { sid: s.id }); reload(); };
+      list.append(el("li", {}, el("span", { className: "grow" }, el("span", { textContent: s.body.slice(0, 60) }), el("small", { textContent: new Date(s.send_at).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) })), del));
+    });
+  };
+  const go = el("button", { className: "primary", textContent: "جدولة" });
+  go.onclick = async () => {
+    const body = ta.value.trim();
+    const at = dt.value ? new Date(dt.value) : null;
+    if (!body || !at) { err.textContent = "كتب الرسالة وحدد الوقت"; return; }
+    if (at.getTime() < Date.now() + 60000) { err.textContent = "اختار وقت بعد دقيقة عالأقل"; return; }
+    go.disabled = true;
+    const { error } = await sb.rpc("schedule_message", { cid: c.id, body, at: at.toISOString() });
+    if (error) { err.textContent = "ما انحفظت"; go.disabled = false; return; }
+    ta.value = ""; dt.value = ""; go.disabled = false;
+    reload();
+  };
+  openModal(el("h2", { className: "engrave", textContent: "جدولة رسالة" }), ta, dt, err,
+    el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إغلاق", onclick: closeModal }), go),
+    el("h3", { textContent: "المجدولة" }), list);
+  reload();
 }
 async function showStarred() {
   const { data: st } = await sb.from("stars").select("*").order("created_at", { ascending: false }).limit(100);
@@ -1424,8 +1595,140 @@ $("send-form").onsubmit = async (e) => {
   const body = $("msg-input").value.trim();
   if (!body || !current) return;
   $("msg-input").value = "";
-  if (!(await insertMessage({ body, kind: "text" }))) $("msg-input").value = body;
+  closeMention();
+  const fields = { body, kind: "text" };
+  const mts = mentionsIn(body, curConv());
+  if (mts.length) fields.mentions = mts;
+  const lp = await fetchPreview(body);
+  if (lp) fields.link_preview = lp;
+  if (!(await insertMessage(fields))) $("msg-input").value = body;
 };
+function mentionsIn(body, c) {
+  if (!c || c.kind !== "group") return [];
+  const ids = [];
+  c.members.filter((id) => id !== me.id).forEach((id) => {
+    const p = profiles[id];
+    if (p && body.includes("@" + p.username)) ids.push(id);
+  });
+  return ids;
+}
+async function fetchPreview(body) {
+  const m = body.match(/https?:\/\/[^\s<>"']+/);
+  if (!m) return null;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 3500);
+    const r = await fetch("https://api.microlink.io?url=" + encodeURIComponent(m[0]), { signal: ctl.signal });
+    clearTimeout(t);
+    const j = await r.json();
+    const d = j && j.data;
+    if (!d || (!d.title && !d.description)) return null;
+    return { url: m[0], title: (d.title || "").slice(0, 140), desc: (d.description || "").slice(0, 200), image: d.image && d.image.url ? d.image.url : "" };
+  } catch { return null; }
+}
+
+// ---------- attach: image / file / location / poll ----------
+$("attach-btn").onclick = () => {
+  if (!current) return;
+  openModal(el("h2", { className: "engrave", textContent: "إرفاق" }), el("div", { className: "sheet" },
+    el("button", { textContent: "صورة", onclick: () => { closeModal(); $("img-file").click(); } }),
+    el("button", { textContent: "ملف (PDF ومستندات)", onclick: () => { closeModal(); $("doc-file").click(); } }),
+    el("button", { textContent: "موقعي الحالي", onclick: () => { closeModal(); sendLocation(); } }),
+    el("button", { textContent: "استطلاع", onclick: () => { closeModal(); showPollMaker(); } }),
+    el("button", { textContent: "إلغاء", onclick: closeModal })));
+};
+$("doc-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file || !current) return;
+  if (file.size > 20 * 1024 * 1024) { alert("الملف أكبر من 20 ميجا"); return; }
+  const ext = ((file.name.split(".").pop() || "bin").toLowerCase()).replace(/[^a-z0-9]/g, "").slice(0, 10) || "bin";
+  const path = mediaPath(ext);
+  const up = await sb.storage.from("media").upload(path, file, { contentType: file.type || "application/octet-stream" });
+  if (up.error) { alert("ما انرفع الملف"); return; }
+  const ok = await insertMessage({ kind: "file", media_path: path, body: `${file.name} · ${fmtSize(file.size)}` });
+  if (!ok) await sb.storage.from("media").remove([path]);
+};
+function sendLocation() {
+  if (!navigator.geolocation) { alert("المتصفح ما بيدعم تحديد الموقع"); return; }
+  const note = el("p", { className: "sub", textContent: "جاري تحديد موقعك…" });
+  openModal(el("h2", { className: "engrave", textContent: "مشاركة الموقع" }), note);
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    closeModal();
+    await insertMessage({ kind: "location", body: pos.coords.latitude.toFixed(6) + "," + pos.coords.longitude.toFixed(6) });
+  }, () => { note.textContent = "ما قدرت حدد الموقع. تأكد إن الإذن مسموح."; }, { enableHighAccuracy: true, timeout: 15000 });
+}
+function showPollMaker() {
+  const q = el("input", { placeholder: "السؤال", maxLength: 500 });
+  const optsWrap = el("div", { className: "col" });
+  const mkOpt = () => optsWrap.append(el("input", { placeholder: "خيار", maxLength: 100 }));
+  mkOpt(); mkOpt();
+  const err = el("p", { className: "err" });
+  const create = el("button", { className: "primary", textContent: "إنشاء الاستطلاع" });
+  create.onclick = async () => {
+    const question = q.value.trim();
+    const options = [...optsWrap.children].map((i) => i.value.trim()).filter(Boolean);
+    if (!question || options.length < 2) { err.textContent = "كتب سؤال وخيارين عالأقل"; return; }
+    create.disabled = true;
+    const { error } = await sb.rpc("create_poll", { cid: current, question, options });
+    if (error) { err.textContent = "ما انعمل الاستطلاع"; create.disabled = false; return; }
+    closeModal();
+    await fetchMsgs();
+  };
+  openModal(el("h2", { className: "engrave", textContent: "استطلاع جديد" }), q, optsWrap,
+    el("button", { textContent: "+ خيار", onclick: () => { if (optsWrap.children.length < 10) mkOpt(); } }), err,
+    el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), create));
+}
+
+// ---------- @ mentions (groups) ----------
+let mentionBox = null;
+function closeMention() { if (mentionBox) { mentionBox.remove(); mentionBox = null; } }
+function showMention(cand) {
+  closeMention();
+  mentionBox = el("div", { className: "mentionbox" });
+  cand.forEach((p) => {
+    const b = el("button", { type: "button" }, avatarNode(p, "xs"), el("span", { textContent: p.display_name }), el("small", { textContent: "@" + p.username }));
+    b.onclick = () => {
+      const inp = $("msg-input");
+      inp.value = inp.value.replace(/@([a-z0-9_]*)$/i, "@" + p.username + " ");
+      closeMention();
+      inp.focus();
+      inp.dispatchEvent(new Event("input"));
+    };
+    mentionBox.append(b);
+  });
+  $("send-form").append(mentionBox);
+}
+$("msg-input").addEventListener("input", () => {
+  const c = curConv();
+  if (!c || c.kind !== "group") return closeMention();
+  const mtc = $("msg-input").value.match(/@([a-z0-9_]*)$/i);
+  if (!mtc) return closeMention();
+  const q = mtc[1].toLowerCase();
+  const cand = c.members.filter((id) => id !== me.id).map((id) => profiles[id]).filter(Boolean)
+    .filter((p) => p.username.toLowerCase().startsWith(q)).slice(0, 5);
+  if (!cand.length) return closeMention();
+  showMention(cand);
+});
+
+// ---------- native FCM push (Android APK; no-op on web) ----------
+async function registerPush() {
+  try {
+    const PN = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PushNotifications;
+    if (!PN) return;
+    let perm = await PN.checkPermissions();
+    if (perm.receive !== "granted") perm = await PN.requestPermissions();
+    if (perm.receive !== "granted") return;
+    PN.addListener("registration", async (t) => {
+      try { await sb.from("push_tokens").upsert({ user_id: me.id, token: t.value, platform: "android", updated_at: new Date().toISOString() }); } catch (e) {}
+    });
+    PN.addListener("pushNotificationActionPerformed", (a) => {
+      const cid = a && a.notification && a.notification.data && a.notification.data.cid;
+      if (cid) openConv(cid);
+    });
+    await PN.register();
+  } catch (e) { /* web or plugin missing */ }
+}
 
 // ---------- images ----------
 function mediaPath(ext) { return `${current}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`; }
@@ -1649,6 +1952,7 @@ function startLive() {
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { if (p.new.sender_id !== me.id) markDelivered(p.new.conversation_id, p.new.id); if (p.new.conversation_id === current) fetchMsgs(); refreshSummary(); notifyMsg(p.new); })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (p) => { if (p.new.conversation_id === current) { syncDeleted(current); syncEdits(current); } })
     .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, () => { if (current) syncReactions(current); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "poll_votes" }, () => { if (current) syncPolls(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "reads" }, (p) => { if (current && p.new && p.new.conversation_id === current) syncReads(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "deliveries" }, (p) => { if (current && p.new && p.new.conversation_id === current) syncDelivered(current); })
     .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => loadFriends())
