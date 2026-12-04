@@ -37,6 +37,25 @@ const urlCache = new Map();      // sticker path -> {url, exp}
 const typingTimers = {};
 let lastTypingSent = 0;
 
+
+// ---------- v6: clean SVG icons, splash ----------
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.4"/><rect x="13.5" y="5" width="4" height="14" rx="1.4"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  check2: '<svg viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5L7 17l9-9.5"/><path d="M11.5 15.5l1.5 1.5 9.5-9.5"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+(function splash() {
+  const sp = document.getElementById("splash");
+  if (!sp) return;
+  let seen = false; try { seen = !!sessionStorage.getItem("sp6"); sessionStorage.setItem("sp6", "1"); } catch {}
+  if (seen || REDUCED) { sp.remove(); return; }
+  setTimeout(() => sp.classList.add("out"), 2500);
+  setTimeout(() => sp.remove(), 3050);
+})();
+
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   Object.assign(e, props);
@@ -439,7 +458,7 @@ function renderSettings() {
   clr.onclick = async () => {
     urlCache.clear();
     try { if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } } catch {}
-    clr.textContent = "تم المسح ✓"; setTimeout(() => (clr.textContent = "مسح الكاش"), 1500);
+    clr.textContent = "تم المسح"; setTimeout(() => (clr.textContent = "مسح الكاش"), 1500);
   };
   pg.append(scard("التخزين والكاش", srow("مسح ذاكرة التخزين المؤقت", "يمسح الصور والملفات المحمّلة مؤقتًا — رسائلك لا تُحذف", clr), stMsg));
 
@@ -453,6 +472,9 @@ function renderSettings() {
   const lo = el("button", { className: "danger wide", textContent: "تسجيل الخروج" });
   lo.onclick = async () => { await sb.auth.signOut(); };
   pg.append(scard("", lo));
+  const ORDER = ["الحساب", "المظهر", "الإشعارات", "الخصوصية", "الأمان", "الوسائط والتنزيل التلقائي", "الرسائل المحفوظة", "التخزين والكاش", "الأدمن", ""];
+  const rank = (n) => { const t = n.querySelector("h3"), i = ORDER.indexOf(t ? t.textContent : ""); return i < 0 ? 50 : i; };
+  [...pg.children].map((n, i) => [n, rank(n), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).forEach(([n]) => pg.append(n));
 }
 function addPushControls(card) {
   const nb = el("button", { textContent: "إشعارات الخلفية" });
@@ -575,7 +597,7 @@ function nav(tab) {
     if (show) { p.classList.remove("pane-in"); void p.offsetWidth; p.classList.add("pane-in"); }
   });
   document.querySelectorAll("#bbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  if (tab === "friends") loadFriends();
+  if (tab === "friends") { renderFriendList(); loadFriends(); }
   if (tab === "settings") renderSettings();
 }
 document.querySelectorAll("#bbar button").forEach((b) => (b.onclick = () => nav(b.dataset.tab)));
@@ -1079,6 +1101,16 @@ async function openConv(id) {
   lastId = 0;
   otherRead = 0;
   otherDelivered = 0;
+  const cached = rowsCache.get(id);
+  if (cached && cached.length) {
+    const box = $("msgs"); box.classList.add("restoring");
+    cached.forEach((m) => msgCache.set(m.id, m));
+    for (const m of cached) await addMsg(m, true);
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => box.classList.remove("restoring"));
+  } else {
+    $("msgs").append(skeleton());
+  }
   renderConvs();
   updateHeader();
   joinTyping(id);
@@ -1096,11 +1128,25 @@ $("back").onclick = () => {
 
 // ---------- messages ----------
 const els = new Map();           // message id -> bubble element
+const rowsCache = new Map();     // conversation id -> last fetched rows (instant reopen)
+function skeleton() {
+  const w = el("div", { className: "skelwrap" });
+  [["l", 58], ["r", 40], ["l", 72], ["r", 52], ["l", 34]].forEach(([s, wd]) => w.append(el("i", { className: "sk " + s, style: "width:" + wd + "%" })));
+  return w;
+}
+function pushRows(cid, rows) {
+  const arr = rowsCache.get(cid) || [];
+  rows.forEach((m) => { if (!arr.length || m.id > arr[arr.length - 1].id) arr.push(m); });
+  while (arr.length > 80) arr.shift();
+  rowsCache.set(cid, arr);
+}
 async function fetchMsgs() {
   if (!current) return;
   const cid = current;
   const { data } = await sb.from("messages").select("*").eq("conversation_id", cid).gt("id", lastId).order("id").limit(200);
+  const sk = $("msgs").querySelector(".skelwrap"); if (sk && cid === current) sk.remove();
   if (cid !== current || !data) return;
+  pushRows(cid, data);
   await cacheProfiles(data.map((m) => m.sender_id).filter((id) => !profiles[id]));
   data.forEach((m) => msgCache.set(m.id, m));
   const missing = data.map((m) => m.reply_to).filter((id) => id && !msgCache.has(id));
@@ -1187,7 +1233,8 @@ function updateTicks() {
     const id = Number(t.dataset.id);
     const seen = id <= otherRead;
     const dlv = !seen && id <= otherDelivered;
-    t.textContent = seen || dlv ? "✓✓" : "✓";
+    const st = seen || dlv ? "2" : "1";
+    if (t.dataset.st !== st) { t.dataset.st = st; t.innerHTML = st === "2" ? ICONS.check2 : ICONS.check; }
     t.classList.toggle("seen", seen);
     t.classList.toggle("dlv", dlv);
   });
@@ -1301,7 +1348,7 @@ function picImg(m) {
 function voiceNode(m) {
   const secs = Math.max(0, parseInt(m.body) || 0);
   const a = el("audio", { preload: "none" });
-  const play = el("button", { className: "vplay", textContent: "▶", type: "button" });
+  const play = el("button", { className: "vplay", type: "button" }); play.innerHTML = ICONS.play;
   const bars = el("span", { className: "vbars" });
   let seed = ((Number(m.id) % 100000) * 2654435761) >>> 0;
   for (let i = 0; i < 26; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; bars.append(el("i", { style: "height:" + (5 + (seed % 15)) + "px" })); }
@@ -1311,9 +1358,9 @@ function voiceNode(m) {
     if (!a.src) { const u = await signedUrl(m.media_path, "media"); if (!u) return; a.src = u; }
     if (a.paused) { try { await a.play(); } catch {} } else a.pause();
   };
-  a.onplay = () => { play.textContent = "⏸"; };
-  a.onpause = () => { play.textContent = "▶"; };
-  a.onended = () => { play.textContent = "▶"; dur.textContent = fmtSecs(secs); };
+  a.onplay = () => { play.innerHTML = ICONS.pause; play.classList.add("on"); };
+  a.onpause = () => { play.innerHTML = ICONS.play; play.classList.remove("on"); };
+  a.onended = () => { play.innerHTML = ICONS.play; play.classList.remove("on"); dur.textContent = fmtSecs(secs); };
   a.ontimeupdate = () => { if (a.duration && isFinite(a.duration)) dur.textContent = fmtSecs(Math.max(0, Math.round(a.duration - a.currentTime))); };
   return el("div", { className: "voiceb", onclick: (e) => e.stopPropagation() }, play, bars, dur, a);
 }
@@ -1381,7 +1428,7 @@ function buildBubble(m) {
   }
   const t = el("span", { className: "t", textContent: (m.edited_at ? "معدّلة · " : "") + fmt(m.created_at) });
   if (m.expires_at && kind !== "deleted") { const x = el("i", { className: "exp-ico" }); x.innerHTML = SVG_TIMER; t.prepend(x); }
-  if (mine && c && c.kind !== "group" && kind !== "deleted") { const k = el("span", { className: "tick", textContent: "✓" }); k.dataset.id = String(m.id); t.append(k); }
+  if (mine && c && c.kind !== "group" && kind !== "deleted") { const k = el("span", { className: "tick" }); k.innerHTML = ICONS.check; k.dataset.st = "1"; k.dataset.id = String(m.id); t.append(k); }
   if (stars.has(m.id) && kind !== "deleted") { const s = el("i", { className: "star-ico" }); s.innerHTML = SVG_STAR; t.prepend(s); }
   bubble.append(t);
   const rs = reacts[m.id];
@@ -1396,7 +1443,8 @@ function buildBubble(m) {
   return bubble;
 }
 
-async function addMsg(m) {
+let ghostEl = null;
+async function addMsg(m, restoring) {
   if (m.id <= lastId) return;
   lastId = m.id;
   if (m.expires_at && new Date(m.expires_at).getTime() < Date.now()) return;   // expired disappearing message
@@ -1404,8 +1452,17 @@ async function addMsg(m) {
   const bubble = buildBubble(m);
   els.set(m.id, bubble);
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const flying = ghostEl && m.sender_id === me.id && !restoring ? ghostEl : null;
+  if (flying) { ghostEl = null; bubble.style.visibility = "hidden"; }
   box.append(bubble);
   if (near || m.sender_id === me.id) box.scrollTop = box.scrollHeight;
+  if (flying) {
+    let done = false;
+    const reveal = () => { if (done) return; done = true; bubble.style.visibility = ""; bubble.classList.add("landed"); flying.classList.add("gone"); setTimeout(() => flying.remove(), 220); };
+    const an = flying.getAnimations()[0];
+    if (an && an.playState !== "finished") an.finished.then(reveal, reveal); else reveal();
+    setTimeout(reveal, 1200);
+  }
   updateTicks();
 }
 
@@ -1598,14 +1655,31 @@ $("send-form").onsubmit = async (e) => {
   const body = $("msg-input").value.trim();
   if (!body || !current) return;
   $("msg-input").value = "";
+  flyGhost(body);
   closeMention();
   const fields = { body, kind: "text" };
   const mts = mentionsIn(body, curConv());
   if (mts.length) fields.mentions = mts;
   const lp = await fetchPreview(body);
   if (lp) fields.link_preview = lp;
-  if (!(await insertMessage(fields))) $("msg-input").value = body;
+  if (!(await insertMessage(fields))) { $("msg-input").value = body; dropGhost(); }
 };
+function dropGhost() { if (ghostEl) { const g = ghostEl; ghostEl = null; g.classList.add("gone"); setTimeout(() => g.remove(), 220); } }
+function flyGhost(text) {
+  if (REDUCED) return;
+  dropGhost();
+  const f = $("send-form").getBoundingClientRect(), mb = $("msgs").getBoundingClientRect();
+  const g = el("div", { className: "ghostmsg" }, el("span", { textContent: text.length > 160 ? text.slice(0, 160) + "…" : text }), el("small", { className: "gt", textContent: "الآن" }));
+  g.style.maxWidth = Math.round(mb.width * 0.78) + "px";
+  g.style.left = Math.round(mb.left + 14) + "px";
+  g.style.bottom = Math.round(window.innerHeight - mb.bottom + 14) + "px";
+  document.body.append(g);
+  const gr = g.getBoundingClientRect();
+  const dx = (f.left + f.width * 0.55) - (gr.left + gr.width / 2), dy = (f.top + 10) - gr.top;
+  g.animate([{ transform: `translate(${dx}px,${dy}px) scale(.86)`, opacity: 0.55 }, { transform: "none", opacity: 1 }], { duration: 360, easing: "cubic-bezier(.18,.9,.26,1.04)", fill: "backwards" });
+  ghostEl = g;
+  setTimeout(() => { if (ghostEl === g) dropGhost(); }, 5000);
+}
 function mentionsIn(body, c) {
   if (!c || c.kind !== "group") return [];
   const ids = [];
@@ -1963,7 +2037,7 @@ async function loadStickers() {
   for (const s of data || []) {
     const img = el("img", { alt: "" });
     signedUrl(s.path).then((u) => { img.src = u; });
-    const x = el("button", { className: "x", textContent: "✕", title: "حذف" });
+    const x = el("button", { className: "x", title: "حذف" }); x.innerHTML = ICONS.x;
     x.onclick = async (e) => {
       e.stopPropagation();
       await sb.from("stickers").delete().eq("id", s.id);
