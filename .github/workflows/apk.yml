@@ -10,6 +10,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -27,7 +28,7 @@ jobs:
           cat > capacitor.config.json <<'JSON'
           {
             "appId": "com.ahmedchat.app",
-            "appName": "Dardasha",
+            "appName": "Chat.ra",
             "webDir": "www",
             "server": {
               "url": "https://sfxxkevo-art.github.io/ahmed-chat/",
@@ -40,12 +41,28 @@ jobs:
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' "$M"
           grep -c RECORD_AUDIO "$M"
-          cd android
+          cd ..
+          R=app/android/app/src/main/res
+          rm -f $R/drawable-v24/ic_launcher_foreground.xml $R/drawable/ic_launcher_background.xml
+          mkdir -p $R/drawable-nodpi $R/mipmap-anydpi-v26
+          cp 5-apk-fg.png $R/drawable-nodpi/ic_launcher_fg.png
+          printf '<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#2A7FD6</color></resources>' > $R/values/ic_launcher_background.xml
+          printf '<?xml version="1.0" encoding="utf-8"?><adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@drawable/ic_launcher_fg"/></adaptive-icon>' > $R/mipmap-anydpi-v26/ic_launcher.xml
+          cp $R/mipmap-anydpi-v26/ic_launcher.xml $R/mipmap-anydpi-v26/ic_launcher_round.xml
+          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            n=${d%%:*}; z=${d##*:}
+            mkdir -p $R/mipmap-$n
+            convert 6-apk-legacy.png -resize ${z}x${z} $R/mipmap-$n/ic_launcher.png
+            convert 6-apk-legacy.png -resize ${z}x${z} \( -size ${z}x${z} xc:black -fill white -draw "circle $((z/2)),$((z/2)) $((z/2)),0" \) -alpha off -compose CopyOpacity -composite $R/mipmap-$n/ic_launcher_round.png
+            rm -f $R/mipmap-$n/ic_launcher_foreground.png
+          done
+          ls -R $R | grep -i launcher
+          cd app/android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/android/app/build/outputs/apk/debug/app-debug.apk dardasha.apk
-          gh release create "apk-${{ github.run_number }}" dardasha.apk --repo "${{ github.repository }}" --title "Android APK ${{ github.run_number }}" --notes "Debug-signed APK. Loads the live site and asks for microphone permission."
+          cp app/android/app/build/outputs/apk/debug/app-debug.apk chat-ra.apk
+          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Debug-signed APK. Loads the live site and asks for microphone permission."
