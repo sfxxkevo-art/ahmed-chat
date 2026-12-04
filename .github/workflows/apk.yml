@@ -18,7 +18,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Create Capacitor shell around the live site
+      - name: Create Capacitor shell with bundled web app
+        env:
+          CHATRA_KS_PASS: ${{ secrets.CHATRA_KS_PASS }}
+          VERSION_CODE: ${{ github.run_number }}
         run: |
           mkdir app && cd app
           npm init -y
@@ -39,6 +42,28 @@ jobs:
           }
           JSON
           npx cap add android
+          echo "${{ secrets.CHATRA_KEYSTORE_B64 }}" | base64 -d > android/keystore.jks
+          ls -la android/keystore.jks
+          cat >> android/app/build.gradle <<'GRADLE'
+          android {
+              signingConfigs {
+                  chatra {
+                      storeFile file('../../keystore.jks')
+                      storePassword System.getenv('CHATRA_KS_PASS')?.trim()
+                      keyAlias 'chatra'
+                      keyPassword System.getenv('CHATRA_KS_PASS')?.trim()
+                  }
+              }
+              defaultConfig {
+                  versionCode Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
+                  versionName '1.0.' + (System.getenv('VERSION_CODE') ?: '1')
+              }
+              buildTypes {
+                  debug { signingConfig signingConfigs.chatra }
+                  release { signingConfig signingConfigs.chatra }
+              }
+          }
+          GRADLE
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' "$M"
           grep -c RECORD_AUDIO "$M"
@@ -61,10 +86,10 @@ jobs:
           ls -R $R | grep -i launcher
           cd app/android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/android/app/build/outputs/apk/debug/app-debug.apk chat-ra.apk
-          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Debug-signed APK. Bundles the web app inside (does not need the website). Asks for microphone permission."
+          cp app/android/app/build/outputs/apk/release/app-release.apk chat-ra.apk
+          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Release APK signed with the persistent Chat.ra key (same signature every build, versionCode ${{ github.run_number }}). Bundles the web app inside (does not need the website). Asks for microphone permission. Installs as an update over any APK signed with this key - no uninstall needed."
