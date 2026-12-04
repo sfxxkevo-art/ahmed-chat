@@ -159,3 +159,19 @@ html[data-theme=dark] .chip.mine{background:#2f5a96;border-color:#6d9be0}
 html[data-theme=dark] button.danger{background:linear-gradient(#b5524a,#8f3a33);color:#fff;border-color:#7a2f29}
 html[data-theme=dark] .err{color:#ff8a7e}
 html[data-theme=dark] .m.flash{outline-color:#6d9be0}
+
+/* profile pictures */
+.row-flex{display:flex;align-items:center;gap:8px}
+.avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;background:#5d646e;color:#fff;width:38px;height:38px;flex:0 0 auto;font-weight:700;box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.avatar.xs{width:18px;height:18px;font-size:11px}
+.avatar.sm{width:28px;height:28px;font-size:14px}
+.avatar.big{width:72px;height:72px;font-size:30px}
+.avatar.grp{background:#8d949e;font-size:18px}
+.who{align-items:center;gap:4px}
+.m .who{display:inline-flex}
+.center{text-align:center}
+.center .avatar{margin:0 auto}
+.avatar-row{display:flex;align-items:center;gap:10px;margin:10px 0}
+.crop-stage{width:260px;height:260px;overflow:hidden;position:relative;border-radius:12px;background:#14161a;margin:8px auto;touch-action:none;cursor:grab}
+.crop-img{position:absolute;top:0;left:0;user-select:none;-webkit-user-drag:none;max-width:none;pointer-events:none}
