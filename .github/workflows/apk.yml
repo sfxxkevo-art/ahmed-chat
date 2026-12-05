@@ -293,3 +293,5 @@ jobs:
           gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Release APK signed with the persistent Chat.ra key (same signature every build, versionCode ${{ github.run_number }}). Bundles the web app inside (does not need the website). Asks for microphone permission when recording and notification permission on first alert; plus real FCM push notifications that arrive even when the app is fully killed (Firebase project chatra-862e1). Installs as an update over any APK signed with this key - no uninstall needed."
 
 # build 13: keyboard perf, video, back button, background permission
+
+# build 16: in-chat video sending, loading state, custom player, instant preview, message animation
