@@ -39,6 +39,7 @@
       <button id="auth-submit" class="primary wide" type="submit">دخول</button>
       <p id="auth-err" class="err"></p>
       <button id="forgot" class="ghost wide" type="button">نسيت كلمة السر؟</button>
+      <button id="report-link" class="ghost wide" type="button">الإبلاغ عن مشكلة</button>
     </form>
   </div>
 </div>
@@ -62,8 +63,9 @@
       <ul id="chat-list" class="list"></ul>
       <ul id="global-results" class="list hidden"></ul>
       <p id="chats-empty" class="empty hidden">لا توجد محادثات. أضف صديقًا من «الأشخاص» وابدأ.</p>
-      <button id="fab" class="fab" type="button" title="محادثة جديدة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
     </section>
+
+    <button id="fab" class="fab" type="button" title="محادثة جديدة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
 
     <section id="pane-friends" class="hidden">
       <form id="add-form" class="row">
@@ -132,7 +134,10 @@
       </div>
       <div id="voice-prev" class="hidden">
         <button id="vp-cancel" class="cbtn" type="button" title="إلغاء"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
-        <audio id="vp-audio" controls></audio>
+        <audio id="vp-audio" hidden></audio>
+        <button id="vp-play" class="cbtn" type="button" title="تشغيل"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg></button>
+        <div id="vp-prog"><i id="vp-fill"></i></div>
+        <span id="vp-time">0:00</span>
         <button id="vp-send" class="send-btn" type="button" title="إرسال"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H3"/><path d="M10 5l-7 7 7 7"/></svg></button>
       </div>
       <form id="send-form">
