@@ -26,7 +26,7 @@ let presenceBound = false, lastBeat = 0;
 
 let me = null, mode = "login";
 let convs = [], profiles = {}, friends = [], rels = [];
-let current = null, lastId = 0, replyTo = null;
+let current = null, lastId = 0, replyTo = null, replySeg = null;
 let channel = null, typingCh = null, typingReady = false;
 let timers = [];
 let pendingRecovery = false;     // new account: show the recovery code once after the first sign-in
@@ -1649,6 +1649,30 @@ function grpAvatarNode(c, cls = "") {
   return node;
 }
 const fmtSecs = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+const segLabel = (g) => fmtSecs(Math.max(0, Math.round(g.start / 1000))) + " - " + fmtSecs(Math.max(0, Math.round(g.end / 1000)));
+let segPlayer = null;
+async function playSegment(ref, seg, q) {
+  const u = await signedUrl(ref.media_path, "media");
+  if (!u) return;
+  if (!segPlayer) { segPlayer = new Audio(); audios.add(segPlayer); }
+  const a = segPlayer;
+  try { a.pause(); } catch {}
+  pauseAllMedia(a);
+  a.src = u;
+  if (q) {
+    document.querySelectorAll(".quote.playing").forEach((x) => x !== q && x.classList.remove("playing"));
+    q.classList.add("playing");
+  }
+  a.ontimeupdate = () => {
+    if (a.currentTime * 1000 >= seg.end) {
+      a.pause(); a.ontimeupdate = null;
+      if (q) q.classList.remove("playing");
+    }
+  };
+  const go = async () => { try { a.currentTime = seg.start / 1000; await a.play(); } catch {} };
+  if (a.readyState >= 1) await go();
+  else { a.addEventListener("loadedmetadata", go, { once: true }); a.addEventListener("error", () => { if (q) q.classList.remove("playing"); }, { once: true }); a.load(); }
+}
 function stickerImg(m) {
   const img = el("img", { alt: "ملصق" });
   signedUrl(m.sticker_path).then((u) => { img.src = u; });
@@ -1802,6 +1826,82 @@ function voiceNode(m) {
   bars.addEventListener("pointercancel", () => { drag = false; });
   return el("div", { className: "voiceb", onclick: (e) => e.stopPropagation() }, play, bars, dur, a);
 }
+function segPicker(m) {
+  const bars = el("div", { className: "segtrack" });
+  const bi = [];
+  let seed = ((Number(m.id) % 100000) * 2654435761) >>> 0;
+  for (let i = 0; i < 34; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; const b = el("i", { style: "height:" + (6 + (seed % 26)) + "px" }); bi.push(b); bars.append(b); }
+  const sel = el("div", { className: "segsel" });
+  const hs = el("button", { className: "segh", type: "button", "aria-label": "بداية الجزء" });
+  const he = el("button", { className: "segh", type: "button", "aria-label": "نهاية الجزء" });
+  bars.append(sel, hs, he);
+  const a = el("audio", { preload: "metadata" });
+  let durMs = Math.max(1000, (parseInt(m.body) || 0) * 1000);
+  let start = 0, end = durMs;
+  const times = el("span", { className: "segtimes" });
+  const paint = () => {
+    const sp = (start / durMs) * 100, ep = (end / durMs) * 100;
+    sel.style.left = sp + "%"; sel.style.width = Math.max(0, ep - sp) + "%";
+    hs.style.left = sp + "%"; he.style.left = ep + "%";
+    times.textContent = segLabel({ start, end });
+  };
+  const paintProgress = () => {
+    const t = a.currentTime * 1000;
+    bi.forEach((b, i) => b.classList.toggle("p", durMs ? (i / bi.length) * durMs <= t : false));
+  };
+  const drag = (which) => (e) => {
+    const r = bars.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const ms = Math.round(f * durMs);
+    if (which === "s") start = Math.max(0, Math.min(ms, end - 300));
+    else end = Math.min(durMs, Math.max(ms, start + 300));
+    paint();
+  };
+  const hook = (h, which) => {
+    h.addEventListener("pointerdown", (e) => { e.preventDefault(); try { h.setPointerCapture(e.pointerId); } catch {} h.onpointermove = drag(which); });
+    h.addEventListener("pointerup", () => { h.onpointermove = null; });
+    h.addEventListener("pointercancel", () => { h.onpointermove = null; });
+  };
+  hook(hs, "s"); hook(he, "e");
+  const playBtn = el("button", { className: "segplay", type: "button", "aria-label": "تشغيل الجزء المحدد" });
+  playBtn.innerHTML = ICONS.play;
+  playBtn.onclick = async () => {
+    if (!a.paused) { a.pause(); return; }
+    if (!a.src) return;
+    pauseAllMedia(a);
+    try { a.currentTime = start / 1000; } catch {}
+    a.ontimeupdate = () => {
+      paintProgress();
+      if (a.currentTime * 1000 >= end) { a.pause(); a.ontimeupdate = null; try { a.currentTime = start / 1000; } catch {} }
+    };
+    try { await a.play(); } catch {}
+  };
+  a.onplay = () => (playBtn.innerHTML = ICONS.pause);
+  a.onpause = () => (playBtn.innerHTML = ICONS.play);
+  a.onended = () => (playBtn.innerHTML = ICONS.play);
+  (async () => {
+    const u = await signedUrl(m.media_path, "media");
+    if (!u) return;
+    a.src = u;
+    await new Promise((r) => { a.onloadedmetadata = r; a.onerror = r; setTimeout(r, 6000); });
+    if (a.duration === Infinity) {
+      await new Promise((r) => { a.ontimeupdate = () => { a.ontimeupdate = paintProgress; a.currentTime = 0; r(); }; a.currentTime = 1e7; setTimeout(r, 1500); });
+    }
+    if (isFinite(a.duration) && a.duration > 0) { durMs = Math.round(a.duration * 1000); start = 0; end = durMs; paint(); }
+  })();
+  const ok = el("button", { className: "primary", type: "button", textContent: "متابعة" });
+  ok.onclick = () => { try { a.pause(); } catch {} closeModal(); setReply(m, { start, end }); };
+  const cancel = el("button", { type: "button", textContent: "إلغاء", onclick: () => { try { a.pause(); } catch {} closeModal(); } });
+  paint();
+  openModal(
+    el("h3", { className: "segtitle", textContent: "رد على جزء مخصص" }),
+    el("p", { className: "seghint", textContent: "اسحب المقبضين لتحديد البداية والنهاية" }),
+    bars,
+    el("div", { className: "segrow" }, playBtn, times),
+    el("div", { className: "sheet" }, ok, cancel)
+  );
+}
+
 function dlPlaceholder(label, make) {
   return el("button", { className: "dlph", type: "button", textContent: label, onclick: (e) => { e.stopPropagation(); e.currentTarget.replaceWith(make()); } });
 }
@@ -1816,9 +1916,11 @@ function buildBubble(m) {
   if (!mine && c && c.kind === "group") bubble.append(el("span", { className: "who" }, avatarNode(profiles[m.sender_id], "xs"), profiles[m.sender_id]?.display_name || "؟"));
   if (m.reply_to && kind !== "deleted") {
     const ref = msgCache.get(m.reply_to);
-    const q = el("div", { className: "quote" }, el("b", { textContent: ref ? (ref.sender_id === me.id ? "أنت" : profiles[ref.sender_id]?.display_name || "؟") : "" }), el("span", { textContent: snippet(ref) }));
+    const seg = (m.reply_start_ms != null && m.reply_end_ms != null) ? { start: m.reply_start_ms, end: m.reply_end_ms } : null;
+    const q = el("div", { className: "quote" + (seg ? " segq" : "") }, el("b", { textContent: ref ? (ref.sender_id === me.id ? "أنت" : profiles[ref.sender_id]?.display_name || "؟") : "" }), el("span", { textContent: seg ? "رد على جزء مخصص " + segLabel(seg) : snippet(ref) }));
     q.onclick = (e) => {
       e.stopPropagation();
+      if (seg && ref && ref.kind === "voice" && ref.media_path) { playSegment(ref, seg, q); return; }
       const t = $("m-" + m.reply_to);
       if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1200); }
     };
@@ -1909,6 +2011,7 @@ function messageMenu(m) {
     await syncReactions(current);
   } })));
   const btns = [el("button", { className: "primary", textContent: "رد", onclick: () => { closeModal(); setReply(m); } })];
+  if (m.kind === "voice" && m.media_path) btns.push(el("button", { textContent: "رد على جزء مخصص", onclick: () => { closeModal(); segPicker(m); } }));
   if (m.kind !== "poll") btns.push(el("button", { textContent: "إعادة توجيه", onclick: () => forwardPicker(m) }));
   btns.push(el("button", { textContent: stars.has(m.id) ? "إزالة النجمة" : "حفظ بنجمة", onclick: async () => {
     const on = !stars.has(m.id);
@@ -2060,12 +2163,13 @@ function editMessage(m) {
   openModal(el("h2", { className: "engrave", textContent: "تعديل الرسالة" }), inp, err, el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), save));
   inp.focus();
 }
-function setReply(m) {
+function setReply(m, seg) {
   replyTo = m;
+  replySeg = m && seg ? { start: seg.start, end: seg.end } : null;
   $("reply-bar").classList.toggle("hidden", !m);
   if (m) {
-    $("reply-who").textContent = "ردًا على " + (m.sender_id === me.id ? "نفسك" : profiles[m.sender_id]?.display_name || "");
-    $("reply-text").textContent = snippet(m);
+    $("reply-who").textContent = replySeg ? "رد على جزء مخصص" : "ردًا على " + (m.sender_id === me.id ? "نفسك" : profiles[m.sender_id]?.display_name || "");
+    $("reply-text").textContent = replySeg ? segLabel(replySeg) : snippet(m);
     $("msg-input").focus();
   }
 }
@@ -2100,6 +2204,7 @@ window.addEventListener("online", () => { flushOutbox(); });
 setInterval(flushOutbox, 25000);
 async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
+  if (replyTo && replySeg) { row.reply_start_ms = replySeg.start; row.reply_end_ms = replySeg.end; }
   sentSoundPending++;
   const { error } = await sb.from("messages").insert(row);
   if (error) {
@@ -2519,6 +2624,7 @@ async function sendVideo(file) {
   if (native && file.size > 150 * 1024 * 1024) { alert("الفيديو أكبر من 150 ميغابايت. اختر مقطعًا أقصر."); return; }
   const cid = current;
   const rt = replyTo ? replyTo.id : null;
+  const rseg = replyTo && replySeg ? { start: replySeg.start, end: replySeg.end } : null;
   const url = URL.createObjectURL(file);
   let cancelled = false;
   const pend = pendingMsg("video", url, () => {
@@ -2554,6 +2660,7 @@ async function sendVideo(file) {
     const { error } = await sb.from("messages").insert({
       conversation_id: cid, sender_id: me.id, reply_to: rt, kind: "file", media_path: path,
       body: `${name} · ${fmtSize(blob.size)}${note ? " · " + note : ""}`,
+      ...(rseg ? { reply_start_ms: rseg.start, reply_end_ms: rseg.end } : {}),
     });
     pend.remove();
     URL.revokeObjectURL(url);
@@ -2570,6 +2677,7 @@ $("img-file").onchange = async (e) => {
   if ((file.type || "").startsWith("video/") || VID_EXT.test(file.name || "")) { sendVideo(file); return; }
   const cid = current;
   const rt = replyTo ? replyTo.id : null;
+  const rseg = replyTo && replySeg ? { start: replySeg.start, end: replySeg.end } : null;
   const url = URL.createObjectURL(file);
   const preview = el("img", { src: url, className: "prev-img", alt: "صورة" });
   const cap = el("input", { placeholder: "تعليق (اختياري)", maxLength: 500 });
@@ -2596,6 +2704,7 @@ $("img-file").onchange = async (e) => {
     sentSoundPending++;
     const { error } = await sb.from("messages").insert({
       conversation_id: cid, sender_id: me.id, reply_to: rt, kind: "image", media_path: path, body: cap.value.trim(),
+      ...(rseg ? { reply_start_ms: rseg.start, reply_end_ms: rseg.end } : {}),
     });
     if (error) { sentSoundPending = Math.max(0, sentSoundPending - 1); await sb.storage.from("media").remove([path]); err.textContent = "تعذّر إرسال الصورة"; send.disabled = false; return; }
     if (current !== cid) sentSoundPending = Math.max(0, sentSoundPending - 1);

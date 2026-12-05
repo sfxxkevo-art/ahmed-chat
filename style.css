@@ -604,3 +604,19 @@ html[data-theme=dark] #bbar{background:rgba(12,18,34,.44)}
 .cname b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmeta{flex:0 0 auto}
 #chat-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- reply to a segment of a voice note ---- */
+.segtitle{margin:0 0 2px;font-size:16px;font-weight:700;text-align:center;color:#22314c}
+.seghint{margin:0;font-size:12.5px;color:#63748f;text-align:center}
+.segtrack{position:relative;display:flex;align-items:center;gap:2px;height:66px;padding:0 12px;border-radius:16px;background:rgba(255,255,255,.62);border:1px solid rgba(120,150,200,.25);direction:ltr;touch-action:none;user-select:none}
+.segtrack i{flex:1;min-width:2px;border-radius:2px;background:#b9cbe6}
+.segtrack i.p{background:#3b6fd4}
+.segsel{position:absolute;top:0;bottom:0;background:rgba(59,111,212,.14);border-left:2px solid #3b6fd4;border-right:2px solid #3b6fd4;pointer-events:none}
+.segh{position:absolute;top:50%;width:24px;height:24px;margin-left:-12px;transform:translateY(-50%);border:none;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(30,60,110,.28);display:flex;align-items:center;justify-content:center;padding:0;cursor:grab;z-index:2}
+.segh::after{content:"";width:3px;height:11px;border-radius:2px;background:#3b6fd4}
+.segrow{display:flex;align-items:center;gap:12px;justify-content:center}
+.segplay{width:44px;height:44px;border-radius:50%;border:none;background:#3b6fd4;color:#fff;display:flex;align-items:center;justify-content:center;padding:11px;cursor:pointer}
+.segplay svg{width:100%;height:100%}
+.segtimes{font-size:13px;color:#3d4f6b;font-variant-numeric:tabular-nums;direction:ltr}
+.quote.segq{border-inline-start:3px solid #3b6fd4}
+.quote.playing{background:rgba(59,111,212,.16)}
