@@ -79,7 +79,7 @@ jobs:
           grep -c media3 android/app/build.gradle
           tail -2 android/app/build.gradle
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" /><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><uses-permission android:name="android.permission.WAKE_LOCK" />#' "$M"
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" /><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><uses-permission android:name="android.permission.WAKE_LOCK" /><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />#' "$M"
           sed -i 's#</application>#<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="chatra_msgs" /></application>#' "$M"
           grep -c default_notification_channel_id "$M"
           P=android/app/src/main/java/com/ahmedchat/app
@@ -249,6 +249,61 @@ jobs:
               }
           }
           JAVA
+          cat > $P/SaveMediaPlugin.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.content.ContentValues;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.OutputStream;
+
+          @CapacitorPlugin(name = "SaveMedia")
+          public class SaveMediaPlugin extends Plugin {
+              @PluginMethod
+              public void save(PluginCall call) {
+                  String data = call.getString("data");
+                  String name = call.getString("name", "chatra");
+                  String mime = call.getString("mime", "application/octet-stream");
+                  if (data == null) { call.reject("missing_data"); return; }
+                  boolean video = mime.startsWith("video");
+                  try {
+                      byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                      v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                                video ? Environment.DIRECTORY_MOVIES + "/Chat.ra" : Environment.DIRECTORY_PICTURES + "/Chat.ra");
+                          v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                      }
+                      Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                      Uri item = getContext().getContentResolver().insert(collection, v);
+                      if (item == null) { call.reject("insert_failed"); return; }
+                      OutputStream os = getContext().getContentResolver().openOutputStream(item);
+                      if (os == null) { call.reject("open_failed"); return; }
+                      os.write(bytes);
+                      os.close();
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          ContentValues done = new ContentValues();
+                          done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                          getContext().getContentResolver().update(item, done, null, null);
+                      }
+                      JSObject r = new JSObject();
+                      r.put("uri", item.toString());
+                      call.resolve(r);
+                  } catch (Exception e) {
+                      call.reject(String.valueOf(e.getMessage()));
+                  }
+              }
+          }
+          JAVA
           cat > $P/MainActivity.java <<'JAVA'
           package com.ahmedchat.app;
           import android.os.Bundle;
@@ -258,6 +313,7 @@ jobs:
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(BatteryPlugin.class);
                   registerPlugin(VideoCompressPlugin.class);
+                  registerPlugin(SaveMediaPlugin.class);
                   super.onCreate(savedInstanceState);
               }
           }
