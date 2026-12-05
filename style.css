@@ -534,3 +534,48 @@ body.kb::before{display:none}
 @keyframes msgIn7{from{transform:translate3d(0,22px,0) scale(.955);opacity:0}to{transform:none;opacity:1}}
 .m{animation:msgIn7 .3s var(--spring)}
 body.kb .m{animation:msgIn7 .3s var(--spring)!important}
+
+/* ===== statuses strip ===== */
+.sstrip{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:none}
+.sstrip::-webkit-scrollbar{display:none}
+.stitem{display:flex;flex-direction:column;align-items:center;gap:6px;background:none;border:0;padding:0;width:66px;flex:0 0 auto;color:inherit}
+.sring{position:relative;width:54px;height:54px;border-radius:50%;display:flex;align-items:center;justify-content:center;padding:2.5px;background:rgba(140,160,200,.28)}
+.sring.has,.sring.new{background:conic-gradient(from 200deg,#3f78ff,#22c55e,#3f78ff)}
+.sring .avatar{width:48px;height:48px;border-radius:50%;overflow:hidden}
+.sname{font-size:11px;color:var(--muted);max-width:66px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.splus{position:absolute;bottom:-1px;inset-inline-end:-1px;width:19px;height:19px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;border:2px solid var(--bg-card,#fff)}
+.splus svg{width:11px;height:11px}
+/* ===== status viewer ===== */
+.sv-overlay{position:fixed;inset:0;z-index:60;background:rgba(6,10,22,.97);display:flex;flex-direction:column;padding:12px}
+.sv-bars{display:flex;gap:4px;padding:4px 0 8px}
+.sv-bar{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.25)}
+.sv-bar.on{background:#fff}
+.sv-bar.done{background:rgba(255,255,255,.72)}
+.sv-head{display:flex;align-items:center;gap:10px;color:#fff;padding:2px 0 10px}
+.sv-av .avatar{width:34px;height:34px;border-radius:50%;overflow:hidden}
+.sv-who{display:flex;flex-direction:column;flex:1}
+.sv-who small{opacity:.7;font-size:11px}
+.sv-close{background:rgba(255,255,255,.14);border:0;color:#fff;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.sv-close svg{width:16px;height:16px}
+.sv-body{flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#fff;overflow:hidden}
+.sv-text{font-size:22px;line-height:1.65;text-align:center;padding:0 18px;white-space:pre-wrap}
+.sv-img,.sv-vid{max-width:100%;max-height:68vh;border-radius:16px}
+.sv-cap{font-size:14px;opacity:.9;text-align:center}
+.sv-del{align-self:center;margin-top:10px;background:rgba(229,72,77,.18);border:1px solid rgba(229,72,77,.5);color:#ffb4b4;border-radius:14px;padding:8px 16px;font-size:13px}
+/* ===== support tickets ===== */
+.savatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#3f78ff,#2650d6);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex:0 0 auto}
+.savatar.xs{width:20px;height:20px;font-size:11px}
+.tk-panel{position:fixed;inset:0;z-index:55;background:var(--card);display:flex;flex-direction:column;padding:10px 12px}
+.tk-head{display:flex;align-items:center;gap:10px;padding:6px 2px 10px;border-bottom:1px solid var(--line)}
+.tk-title{display:flex;flex-direction:column;flex:1}
+.tk-title small{color:var(--muted);font-size:11.5px}
+.tk-close{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--field);display:flex;align-items:center;justify-content:center}
+.tk-close svg{width:15px;height:15px}
+.tk-msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px 2px}
+.tk-compose{display:flex;gap:8px;align-items:flex-end;padding-top:8px;border-top:1px solid var(--line)}
+.tk-compose textarea{flex:1;resize:none;max-height:120px}
+.tk-row{display:flex;align-items:center;gap:10px;width:100%;background:var(--field);border:1px solid var(--line);border-radius:16px;padding:10px 12px;margin-bottom:8px;text-align:start;color:inherit}
+.tk-row .grow{display:flex;flex-direction:column;flex:1;overflow:hidden}
+.tk-row small{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-list{max-height:55vh;overflow:auto}
+.tk-bubble{position:fixed;bottom:22px;inset-inline-start:18px;z-index:40;display:flex;align-items:center;gap:9px;background:var(--glass);border:1px solid var(--glass-line);border-radius:26px;padding:9px 16px 9px 12px;box-shadow:0 10px 26px rgba(8,14,34,.28);font-size:13.5px;color:inherit}

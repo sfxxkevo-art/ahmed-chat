@@ -153,6 +153,7 @@ sb.auth.onAuthStateChange((_ev, session) => {
 });
 
 function showAuth() {
+  setTimeout(() => { try { paintTicketBubble(); } catch {} }, 60);
   me = null; current = null; summary = {}; prefs = {}; reacts = {}; els.clear();
   Object.keys(lastMarked).forEach((k) => delete lastMarked[k]);
   Object.keys(lastDlv).forEach((k) => delete lastDlv[k]);
@@ -174,6 +175,9 @@ async function boot(user) {
   $("chat").classList.add("hidden");
   $("placeholder").classList.remove("hidden");
   await Promise.all([loadFriends(), loadConvs(), loadBlocks(), loadStars()]);
+  try { sb.rpc("tickets_cleanup"); } catch {}
+  loadStatuses();
+  refreshTicket();
   startLive();
   resyncPush();
   registerPush();
@@ -433,7 +437,7 @@ function renderSettings() {
     bioBtn.disabled = false;
   };
   pg.append(scard("الحساب", avRow, accBtns, el("div", { className: "row" }, bioIn, bioBtn)));
-  pg.append(scard("الدعم", el("div", { className: "row" }, el("button", { textContent: "البلاغات والدعم", onclick: showReports }))));
+  pg.append(scard("الدعم", el("div", { className: "row" }, el("button", { textContent: "البلاغات والدعم", onclick: showReportEntry }))));
 
   // المظهر
   pg.append(scard("المظهر",
@@ -859,22 +863,7 @@ async function showReports() {
   openModal(...kids);
   reload();
 }
-$("report-link").onclick = () => {
-  const ta = el("textarea", { rows: 5, maxLength: 1000, placeholder: "اكتب بلاغك هنا" });
-  const err = el("p", { className: "err" });
-  const send = el("button", { className: "primary", textContent: "إرسال البلاغ" });
-  send.onclick = async () => {
-    const b = ta.value.trim(); if (!b) return;
-    send.disabled = true;
-    const { error } = await sb.from("reports").insert({ body: b });
-    send.disabled = false;
-    if (error) { err.textContent = "تعذّر إرسال البلاغ"; return; }
-    closeModal();
-    alert("وصل بلاغك. شكرًا لك");
-  };
-  openModal(el("h2", { className: "engrave", textContent: "الإبلاغ عن مشكلة" }), ta, err,
-    el("div", { className: "sheet" }, send, el("button", { textContent: "إلغاء", onclick: closeModal })));
-};
+$("report-link").onclick = () => showReportEntry();
 
 // ---------- admin: user devices ----------
 function deviceLabel(ua) {
@@ -1012,6 +1001,8 @@ function convVisible(c) {
 let convSig = "";
 function renderConvs() {
   const ul = $("chat-list");
+  if (typeof paintStatusStrip === "function") paintStatusStrip();
+  if (typeof myTicket !== "undefined" && myTicket && typeof ticketRow === "function") ul.dataset.ticket = "1";
   const vis = convs.filter(convVisible);
   const sig = JSON.stringify([chipFilter, current, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), mentionsOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
   if (sig === convSig && ul.children.length === vis.length) { updateTitleBadge(); return; }
@@ -1019,6 +1010,7 @@ function renderConvs() {
   const sc = ul.closest("section") || ul.parentElement;
   const st = sc ? sc.scrollTop : 0;
   ul.replaceChildren();
+  if (typeof myTicket !== "undefined" && myTicket && typeof ticketRow === "function") ul.append(ticketRow());
   vis.forEach((c) => {
     const u = unreadOf(c);
     const s = summary[c.id];
@@ -1746,29 +1738,6 @@ async function addMsg(m, restoring) {
   updateTicks();
 }
 
-async function saveMedia(m) {
-  const u = await signedUrl(m.media_path, "media");
-  if (!u) { toast("تعذّر الحفظ"); return; }
-  const ext = (m.media_path.split(".").pop() || "bin").toLowerCase();
-  const name = "chatra-" + m.id + "." + ext;
-  try {
-    const res = await fetch(u);
-    const blob = await res.blob();
-    const FS = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Filesystem;
-    if (IN_APP && FS) {
-      const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = no; r.readAsDataURL(blob); });
-      await FS.writeFile({ path: name, data: b64, directory: "DOCUMENTS", recursive: true });
-      toast("تم الحفظ في الجهاز");
-    } else {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      toast("بدأ التنزيل");
-    }
-  } catch { toast("تعذّر الحفظ"); }
-}
 function messageMenu(m) {
   if (!m || m.deleted_at) return;
   const mine = m.sender_id === me.id;
@@ -2706,3 +2675,359 @@ setMode("login");
 sb.auth.getSession().then(({ data }) => { if (!data.session) showAuth(); });
 
 new MutationObserver(() => { const s = $("chat-status"); s.classList.toggle("online", s.textContent.includes("متصل الآن")); }).observe($("chat-status"), { childList: true, characterData: true, subtree: true });
+
+// ================= device gallery save =================
+async function saveMedia(m) {
+  const u = await signedUrl(m.media_path, "media");
+  if (!u) { toast("تعذّر الحفظ"); return; }
+  const ext = (m.media_path.split(".").pop() || "bin").toLowerCase();
+  const isVidFile = isVid(m.media_path) || ["mp4", "mov", "webm", "3gp", "mkv", "m4v"].includes(ext);
+  const name = "chatra-" + m.id + (isVidFile ? ".mp4" : "." + ext);
+  const mime = isVidFile ? "video/mp4" : (ext === "png" ? "image/png" : "image/jpeg");
+  try {
+    const res = await fetch(u);
+    const blob = await res.blob();
+    const SM = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.SaveMedia;
+    if (SM) {
+      await SM.save({ data: await blobToB64(blob), name, mime });
+      toast(isVidFile ? "تم الحفظ في فيديوهات الجهاز" : "تم الحفظ في معرض الصور");
+      return;
+    }
+    const FS = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Filesystem;
+    if (IN_APP && FS) {
+      await FS.writeFile({ path: name, data: await blobToB64(blob), directory: "DOCUMENTS", recursive: true });
+      toast("تم الحفظ في ملفات الجهاز");
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("بدأ التنزيل");
+  } catch { toast("تعذّر الحفظ"); }
+}
+
+// ================= statuses (حالات) =================
+const STATUS_TTL_MS = 24 * 3600 * 1000;
+let statuses = [];
+const seenStatus = () => { try { return JSON.parse(localStorage.getItem("chatra_seen_status") || "{}"); } catch { return {}; } };
+const markSeen = (uid, id) => { const s = seenStatus(); s[uid] = Math.max(Number(s[uid] || 0), Number(id)); try { localStorage.setItem("chatra_seen_status", JSON.stringify(s)); } catch {} };
+
+async function loadStatuses() {
+  const { data } = await sb.from("statuses").select("*").gt("expires_at", new Date().toISOString()).order("created_at");
+  statuses = data || [];
+  const ids = [...new Set(statuses.map((s) => s.user_id))].filter((id) => !profiles[id]);
+  if (ids.length) await cacheProfiles(ids);
+  paintStatusStrip();
+}
+function statusGroups() {
+  const map = new Map();
+  statuses.forEach((s) => { (map.get(s.user_id) || map.set(s.user_id, []).get(s.user_id)).push(s); });
+  const seen = seenStatus();
+  const arr = [...map.entries()].map(([uid, items]) => ({ uid, items, unseen: items.some((i) => Number(i.id) > Number(seen[uid] || 0)) }));
+  arr.sort((a, b) => (b.unseen ? 1 : 0) - (a.unseen ? 1 : 0));
+  return arr;
+}
+function paintStatusStrip() {
+  let strip = $("status-strip");
+  if (!strip) return;
+  const groups = statusGroups();
+  const mine = groups.find((g) => g.uid === me.id);
+  strip.replaceChildren();
+  const add = el("button", { className: "stitem mine", type: "button" });
+  const av = el("span", { className: "sring" + (mine ? " has" : "") }, avatarNode(me, "sm"));
+  add.append(av, el("span", { className: "sname", textContent: "حالتي" }));
+  const plus = el("i", { className: "splus" });
+  plus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+  av.append(plus);
+  add.onclick = () => (mine ? openStatusViewer([mine], 0) : statusComposer());
+  strip.append(add);
+  groups.filter((g) => g.uid !== me.id).forEach((g) => {
+    const b = el("button", { className: "stitem" + (g.unseen ? " new" : ""), type: "button" });
+    b.append(el("span", { className: "sring" + (g.unseen ? " new" : "") }, avatarNode(profiles[g.uid], "sm")), el("span", { className: "sname", textContent: (profiles[g.uid]?.display_name || "مستخدم").split(" ")[0] }));
+    b.onclick = () => { const all = statusGroups(); openStatusViewer(all, all.findIndex((x) => x.uid === g.uid)); };
+    strip.append(b);
+  });
+}
+function openStatusViewer(groups, start) {
+  let gi = Math.max(0, start || 0), si = 0;
+  const ov = el("div", { className: "sv-overlay" });
+  const bars = el("div", { className: "sv-bars" });
+  const head = el("div", { className: "sv-head" });
+  const body = el("div", { className: "sv-body" });
+  const close = el("button", { className: "sv-close", type: "button" });
+  close.innerHTML = ICONS.x;
+  close.onclick = () => ov.remove();
+  head.append(el("span", { className: "sv-av" }), el("span", { className: "sv-who" }), close);
+  const del = el("button", { className: "sv-del", type: "button", textContent: "حذف الحالة" });
+  ov.append(bars, head, body, del);
+  document.body.append(ov);
+  let timer = null;
+  const render = () => {
+    const g = groups[gi];
+    if (!g) { ov.remove(); return; }
+    const item = g.items[si];
+    if (!item) { ov.remove(); return; }
+    head.querySelector(".sv-av").replaceChildren(avatarNode(profiles[g.uid], "sm"));
+    head.querySelector(".sv-who").replaceChildren(
+      el("b", { textContent: g.uid === me.id ? "أنت" : (profiles[g.uid]?.display_name || "مستخدم") }),
+      el("small", { textContent: fmtList(item.created_at) }));
+    bars.replaceChildren();
+    g.items.forEach((_, i) => {
+      const b = el("i", { className: "sv-bar" + (i < si ? " done" : i === si ? " on" : "") });
+      bars.append(b);
+    });
+    body.replaceChildren();
+    if (item.kind === "text") {
+      body.append(el("div", { className: "sv-text", textContent: item.body }));
+    } else if (item.kind === "image") {
+      const img = el("img", { className: "sv-img", alt: "حالة" });
+      signedUrl(item.media_path, "media").then((u) => { if (u) img.src = u; });
+      body.append(img);
+      if (item.body) body.append(el("div", { className: "sv-cap", textContent: item.body }));
+    } else {
+      const v = el("video", { className: "sv-vid", playsinline: true, autoplay: true, muted: false });
+      v.setAttribute("playsinline", "");
+      signedUrl(item.media_path, "media").then((u) => { if (u) { v.src = u; v.play().catch(() => {}); } });
+      body.append(v);
+      if (item.body) body.append(el("div", { className: "sv-cap", textContent: item.body }));
+    }
+    del.style.display = g.uid === me.id ? "" : "none";
+    markSeen(g.uid, item.id);
+    clearTimeout(timer);
+    timer = setTimeout(() => { next(); }, item.kind === "text" ? 6000 : 15000);
+  };
+  const next = () => {
+    const g = groups[gi];
+    if (!g) { ov.remove(); return; }
+    si++;
+    if (si >= g.items.length) { gi++; si = 0; if (gi >= groups.length) { ov.remove(); return; } }
+    render();
+  };
+  const prev = () => {
+    si--;
+    if (si < 0) { gi--; if (gi < 0) { gi = 0; si = 0; } else si = groups[gi].items.length - 1; }
+    render();
+  };
+  body.addEventListener("click", (e) => {
+    const r = body.getBoundingClientRect();
+    if ((e.clientX - r.left) / r.width > 0.5) prev(); else next();
+  });
+  del.onclick = async (e) => {
+    e.stopPropagation();
+    const item = groups[gi].items[si];
+    del.disabled = true;
+    await sb.from("statuses").delete().eq("id", item.id);
+    del.disabled = false;
+    groups[gi].items = groups[gi].items.filter((x) => x.id !== item.id);
+    if (!groups[gi].items.length) { groups.splice(gi, 1); si = 0; if (gi >= groups.length) gi = Math.max(0, groups.length - 1); }
+    loadStatuses();
+    render();
+  };
+  render();
+}
+function statusComposer() {
+  const ta = el("textarea", { rows: 3, maxLength: 300, placeholder: "ماذا يدور في بالك؟" });
+  const err = el("p", { className: "err" });
+  const pick = (accept, kind) => {
+    const inp = el("input", { type: "file", accept, className: "hidden" });
+    document.body.append(inp);
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      inp.remove();
+      if (!f) return;
+      err.textContent = "جارٍ الرفع…";
+      try {
+        let blob = f;
+        if (kind === "image") { try { blob = await compressImage(f); } catch { blob = f; } }
+        const ext = kind === "video" ? "vid" : "jpg";
+        const path = `${me.id}/st-${Date.now()}.${ext}`;
+        const up = await sb.storage.from("media").upload(path, new Blob([blob], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
+        if (up.error) { err.textContent = "تعذّر رفع الوسائط"; return; }
+        const { error } = await sb.from("statuses").insert({ user_id: me.id, kind, body: ta.value.trim(), media_path: path, expires_at: new Date(Date.now() + STATUS_TTL_MS).toISOString() });
+        if (error) { err.textContent = "تعذّر نشر الحالة"; return; }
+        closeModal();
+        loadStatuses();
+        toast("نُشرت الحالة · تنتهي بعد ٢٤ ساعة");
+      } catch { err.textContent = "تعذّر نشر الحالة"; }
+    };
+    inp.click();
+  };
+  const text = el("button", { className: "primary", textContent: "نشر الحالة" });
+  text.onclick = async () => {
+    const b = ta.value.trim();
+    if (!b) { err.textContent = "اكتب شيئًا أولًا"; return; }
+    text.disabled = true;
+    const { error } = await sb.from("statuses").insert({ user_id: me.id, kind: "text", body: b, expires_at: new Date(Date.now() + STATUS_TTL_MS).toISOString() });
+    text.disabled = false;
+    if (error) { err.textContent = "تعذّر نشر الحالة"; return; }
+    closeModal();
+    loadStatuses();
+    toast("نُشرت الحالة · تنتهي بعد ٢٤ ساعة");
+  };
+  openModal(
+    el("h2", { className: "engrave", textContent: "حالة جديدة" }), ta, err,
+    el("div", { className: "row" },
+      el("button", { textContent: "صورة", onclick: () => pick("image/*", "image") }),
+      el("button", { textContent: "فيديو", onclick: () => pick("video/*", "video") })),
+    text,
+    el("p", { className: "sub", textContent: "تظهر حالتك لمن تحادثهم، وتُحذف تلقائيًا بعد ٢٤ ساعة." }),
+    el("button", { textContent: "إلغاء", onclick: closeModal }));
+}
+
+// ================= support tickets (البلاغات) =================
+const TICKET_KEY = "chatra_ticket_token";
+const ticketToken = () => { try { return localStorage.getItem(TICKET_KEY); } catch { return null; } };
+const setTicketToken = (t) => { try { t ? localStorage.setItem(TICKET_KEY, t) : localStorage.removeItem(TICKET_KEY); } catch {} };
+let myTicket = null;
+
+async function ticketSend(body) {
+  const { data, error } = await sb.rpc("ticket_open", { p_body: body, p_token: ticketToken() });
+  if (error) return { error };
+  if (data && data.token) setTicketToken(data.token);
+  return { data };
+}
+async function ticketFetch() {
+  const { data, error } = await sb.rpc("ticket_get", { p_token: ticketToken() });
+  if (error) return { error };
+  return { data };
+}
+function ticketRow() {
+  const li = el("li", { className: "crow ticket" });
+  const av = el("span", { className: "avwrap" }, el("span", { className: "savatar" }, "د"));
+  const body = el("span", { className: "cbody" },
+    el("b", { textContent: "دعم CHAT.RA" }),
+    el("small", { className: "snippet", textContent: (myTicket && myTicket.lastBody) || "تذكرة دعم مفتوحة" }));
+  li.append(av, body, el("span", { className: "cmeta" }, el("small", { className: "ctime", textContent: myTicket && myTicket.lastAt ? fmtList(myTicket.lastAt) : "" })));
+  li.onclick = () => openTicketView();
+  return li;
+}
+async function refreshTicket() {
+  if (!me) return;
+  const { data } = await ticketFetch();
+  if (data && data.ticket) {
+    const msgs = data.messages || [];
+    const last = msgs[msgs.length - 1];
+    myTicket = { ...data.ticket, lastBody: last ? last.body : "", lastAt: last ? last.created_at : data.ticket.created_at, count: msgs.length };
+  } else myTicket = null;
+  if (typeof convSig !== "undefined") convSig = "";
+  if (typeof renderConvs === "function" && $("chat-list")) renderConvs();
+  paintTicketBubble();
+}
+function ticketBubbles(msgs) {
+  return msgs.map((m) => {
+    const mine = m.author === "user";
+    return el("div", { className: "m" + (mine ? " mine" : "") },
+      !mine ? el("span", { className: "who" }, el("span", { className: "savatar xs" }, "د"), "دعم CHAT.RA") : "",
+      el("div", { textContent: m.body }),
+      el("span", { className: "t", textContent: fmt(m.created_at) }));
+  });
+}
+async function openTicketView(ticketId) {
+  const admin = !!me?.is_admin && !!ticketId;
+  const box = el("div", { className: "tk-msgs" });
+  const err = el("p", { className: "err" });
+  const ta = el("textarea", { rows: 1, maxLength: 2000, placeholder: "اكتب رسالتك…" });
+  const send = el("button", { className: "primary", textContent: "إرسال" });
+  const panel = el("div", { className: "tk-panel" });
+  const head = el("div", { className: "tk-head" },
+    el("span", { className: "savatar" }, "د"),
+    el("span", { className: "tk-title" }, el("b", { textContent: "دعم CHAT.RA" }), el("small", { textContent: admin ? "قسم البلاغات" : "سنرد عليك في أقرب وقت" })));
+  const close = el("button", { className: "tk-close", type: "button" });
+  close.innerHTML = ICONS.x;
+  head.append(close);
+  panel.append(head, box, err, el("div", { className: "tk-compose" }, ta, send));
+  document.body.append(panel);
+  close.onclick = () => { clearInterval(poll); panel.remove(); };
+  let poll = null;
+  const load = async () => {
+    const { data, error } = admin ? await sb.rpc("admin_ticket_get", { p_ticket: ticketId }) : await ticketFetch();
+    if (error) { err.textContent = "تعذّر تحميل التذكرة"; return; }
+    const msgs = (data && data.messages) || [];
+    if (!msgs.length && !admin) {
+      box.replaceChildren(el("p", { className: "empty", textContent: "لا توجد تذكرة بعد. اكتب رسالتك وسنرد عليك." }));
+    } else {
+      box.replaceChildren(...ticketBubbles(msgs));
+      box.scrollTop = box.scrollHeight;
+    }
+    if (data && data.ticket) {
+      const exp = data.ticket.expires_at;
+      err.textContent = exp ? "تُحذف التذكرة تلقائيًا بعد انتهاء المدة إن لم يصلك رد منك." : "";
+    }
+  };
+  send.onclick = async () => {
+    const b = ta.value.trim();
+    if (!b) return;
+    send.disabled = true;
+    const r = admin ? await sb.rpc("admin_ticket_reply", { p_ticket: ticketId, p_body: b }) : await ticketSend(b);
+    send.disabled = false;
+    if (r.error) { err.textContent = "تعذّر الإرسال"; return; }
+    ta.value = "";
+    await load();
+    if (!admin) refreshTicket();
+  };
+  await load();
+  poll = setInterval(load, 8000);
+}
+async function showReportEntry() {
+  // used from the settings card and from the login screen
+  if (me && me.is_admin) return showAdminTickets();
+  if (me) {
+    const { data } = await ticketFetch();
+    if (data && data.ticket) return openTicketView();
+  }
+  const ta = el("textarea", { rows: 4, maxLength: 2000, placeholder: "اشرح مشكلتك بالتفصيل" });
+  const err = el("p", { className: "err" });
+  const send = el("button", { className: "primary", textContent: "إرسال البلاغ" });
+  send.onclick = async () => {
+    const b = ta.value.trim();
+    if (!b) { err.textContent = "اكتب رسالتك أولًا"; return; }
+    send.disabled = true;
+    const r = await ticketSend(b);
+    send.disabled = false;
+    if (r.error) { err.textContent = "تعذّر إرسال البلاغ"; return; }
+    closeModal();
+    paintTicketBubble();
+    openTicketView();
+  };
+  openModal(el("h2", { className: "engrave", textContent: "الإبلاغ عن مشكلة" }), ta, err,
+    el("p", { className: "sub", textContent: "سيفتح لك هذا محادثة مع دعم CHAT.RA، وستصلك رسالة تأكيد فورًا." }),
+    el("div", { className: "sheet" }, send, el("button", { textContent: "إلغاء", onclick: closeModal })));
+}
+async function showAdminTickets() {
+  const list = el("div", { className: "tk-list" });
+  const err = el("p", { className: "err" });
+  const reload = async () => {
+    list.replaceChildren();
+    const { data, error } = await sb.rpc("admin_ticket_list");
+    if (error) { err.textContent = "تعذّر تحميل البلاغات"; return; }
+    if (!data || !data.length) { list.append(el("p", { className: "empty", textContent: "لا توجد بلاغات مفتوحة" })); return; }
+    data.forEach((t) => {
+      const row = el("button", { className: "tk-row", type: "button" },
+        el("span", { className: "savatar" }, "د"),
+        el("span", { className: "grow" },
+          el("b", { textContent: (t.reporter_name || "مستخدم") + (t.origin === "login" ? " · شاشة الدخول" : "") }),
+          el("small", { textContent: (t.last_body || "").slice(0, 70) })),
+        el("small", { className: "ctime", textContent: fmtList(t.last_user_at) }));
+      row.onclick = () => openTicketView(t.ticket_id);
+      list.append(row);
+    });
+  };
+  openModal(el("h2", { className: "engrave", textContent: "قسم البلاغات" }), err, list,
+    el("button", { textContent: "إغلاق", onclick: () => { closeModal(); reload(); } }));
+  reload();
+}
+function paintTicketBubble() {
+  let b = $("ticket-bubble");
+  const authVisible = !$("auth").classList.contains("hidden");
+  const hasTicket = !!ticketToken();
+  if (!authVisible) { if (b) b.remove(); return; }
+  if (!b) {
+    b = el("button", { id: "ticket-bubble", className: "tk-bubble", type: "button" },
+      el("span", { className: "savatar" }, "د"), el("span", { textContent: hasTicket ? "دعم CHAT.RA · بلاغك" : "الدعم" }));
+    b.onclick = () => showReportEntry();
+    document.body.append(b);
+  }
+  b.lastChild.textContent = hasTicket ? "دعم CHAT.RA · بلاغك" : "الدعم";
+}
