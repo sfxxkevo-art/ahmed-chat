@@ -1159,8 +1159,8 @@ function renderConvs() {
   const tkTime = hasTk ? new Date(myTicket.lastAt || myTicket.created_at || 0).getTime() : 0;
   let tkPlaced = !hasTk;
   const vis = convs.filter(convVisible);
-  const sig = JSON.stringify([chipFilter, current, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), mentionsOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
-  if (sig === convSig && ul.children.length === vis.length) { updateTitleBadge(); return; }
+  const sig = JSON.stringify([chipFilter, current, hasTk ? tkTime : 0, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), mentionsOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
+  if (sig === convSig && ul.children.length === vis.length + (hasTk ? 1 : 0)) { updateTitleBadge(); return; }
   convSig = sig;
   const sc = ul.closest("section") || ul.parentElement;
   const st = sc ? sc.scrollTop : 0;
@@ -2917,9 +2917,11 @@ function paintStatusStrip() {
   const add = el("button", { className: "stitem mine", type: "button" });
   const av = el("span", { className: "sring" + (mine ? " has" : "") }, avatarNode(me, "sm"));
   add.append(av, el("span", { className: "sname", textContent: "حالتي" }));
-  const plus = el("i", { className: "splus" });
-  plus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
-  av.append(plus);
+  if (!mine) {
+    const plus = el("i", { className: "splus" });
+    plus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+    av.append(plus);
+  }
   add.onclick = () => (mine ? openStatusViewer([mine], 0) : statusComposer());
   strip.append(add);
   groups.filter((g) => g.uid !== me.id).forEach((g) => {

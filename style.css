@@ -598,3 +598,9 @@ html[data-theme=dark] #bbar{background:rgba(12,18,34,.44)}
 #chat-list li.crow{border-bottom:0;position:relative}
 #chat-list li.crow::after{content:"";position:absolute;bottom:0;right:78px;left:16px;height:1px;pointer-events:none;
   background:linear-gradient(to left,var(--glass-line) 0%,var(--glass-line) 55%,rgba(0,0,0,0) 100%)}
+
+/* ---- audit: long names must not push the time out of the row ---- */
+.cname{min-width:0}
+.cname b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmeta{flex:0 0 auto}
+#chat-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
