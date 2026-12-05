@@ -46,6 +46,8 @@ const ICONS = {
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   check2: '<svg viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5L7 17l9-9.5"/><path d="M11.5 15.5l1.5 1.5 9.5-9.5"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  vol: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z"/><path d="M15.2 8.6a4.6 4.6 0 0 1 0 6.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M17.6 6.2a8 8 0 0 1 0 11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
+  muted: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 9.5h3.2L12 5.6v12.8L7.2 14.5H4z"/><path d="M15.4 9.6l4.8 4.8M20.2 9.6l-4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
 };
 ICONS.reply = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L4 12l5 5"/><path d="M4 12h9a7 7 0 0 1 7 7"/></svg>';
 const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1518,29 +1520,83 @@ function videoNode(m) {
   const wrap = el("div", { className: "vwrap" });
   const v = el("video", { className: "pvid", preload: "metadata" });
   v.setAttribute("playsinline", "");
-  signedUrl(m.media_path, "media").then((u) => { if (u) v.src = u + "#t=0.1"; });
+  v.setAttribute("webkit-playsinline", "");
+  const loader = el("div", { className: "vload" },
+    el("span", { className: "vring" }),
+    el("span", { className: "vltxt", textContent: "جارٍ تحميل الفيديو…" }));
   const big = el("button", { className: "vbig", type: "button", title: "تشغيل" });
   big.innerHTML = ICONS.play;
-  const prog = el("div", { className: "vprog" }, el("i", { className: "vfill" }));
-  const fill = prog.firstChild;
-  const paint = () => { const d = v.duration; fill.style.width = (d && isFinite(d) ? Math.min(100, (v.currentTime / d) * 100) : 0) + "%"; };
-  const toggle = (e) => { if (e) e.stopPropagation(); if (v.paused) v.play().catch(() => {}); else v.pause(); };
+  const playBtn = el("button", { className: "vbtn", type: "button", title: "تشغيل" });
+  playBtn.innerHTML = ICONS.play;
+  const muteBtn = el("button", { className: "vbtn", type: "button", title: "الصوت" });
+  muteBtn.innerHTML = ICONS.vol;
+  const time = el("span", { className: "vtime", textContent: "0:00 / 0:00" });
+  const track = el("div", { className: "vtrack" }, el("i", { className: "vfill" }));
+  const fill = track.firstChild;
+  const bar = el("div", { className: "vbar" }, playBtn, track, time, muteBtn);
+  let srcSet = false, wantPlay = false;
+  const load = (full) => {
+    if (!srcSet) {
+      srcSet = true;
+      v.preload = full ? "auto" : "metadata";
+      signedUrl(m.media_path, "media").then((u) => { if (u) v.src = u + "#t=0.1"; });
+    } else if (full) v.preload = "auto";
+  };
+  const paint = () => {
+    const d = v.duration;
+    const ok = d && isFinite(d) && d > 0;
+    fill.style.width = ok ? Math.min(100, (v.currentTime / d) * 100) + "%" : "0%";
+    time.textContent = fmtSecs(Math.floor(v.currentTime || 0)) + " / " + (ok ? fmtSecs(Math.floor(d)) : "0:00");
+  };
+  const icon = () => {
+    const paused = v.paused || v.ended;
+    playBtn.innerHTML = paused ? ICONS.play : ICONS.pause;
+    wrap.classList.toggle("playing", !paused);
+  };
+  const start = () => {
+    if (v.readyState >= 3) { v.play().catch(() => {}); return; }
+    wantPlay = true;
+    load(true);
+    wrap.classList.remove("ready");
+    loader.querySelector(".vltxt").textContent = "جارٍ تحميل الفيديو…";
+  };
+  const toggle = (e) => {
+    if (e) { e.stopPropagation(); e.preventDefault(); }
+    if (v.paused) start(); else v.pause();
+  };
   big.onclick = toggle;
+  playBtn.onclick = toggle;
   v.addEventListener("click", toggle);
+  muteBtn.onclick = (e) => { e.stopPropagation(); v.muted = !v.muted; muteBtn.innerHTML = v.muted ? ICONS.muted : ICONS.vol; };
+  const ready = () => {
+    wrap.classList.add("ready");
+    paint();
+    if (wantPlay) { wantPlay = false; v.play().catch(() => {}); }
+  };
+  v.addEventListener("loadeddata", ready);
+  v.addEventListener("canplay", ready);
+  v.addEventListener("playing", () => { wrap.classList.add("ready"); icon(); });
+  v.addEventListener("waiting", () => { if (!v.paused) { wrap.classList.remove("ready"); loader.querySelector(".vltxt").textContent = "جارٍ التحميل…"; } });
   v.addEventListener("timeupdate", paint);
-  v.addEventListener("play", () => { pauseAllMedia(v); wrap.classList.add("playing"); });
-  v.addEventListener("pause", () => wrap.classList.remove("playing"));
-  v.addEventListener("ended", () => wrap.classList.remove("playing"));
-  prog.addEventListener("click", (e) => {
-    e.stopPropagation();
+  v.addEventListener("durationchange", paint);
+  v.addEventListener("play", () => { pauseAllMedia(v); icon(); });
+  v.addEventListener("pause", icon);
+  v.addEventListener("ended", () => { icon(); paint(); });
+  v.addEventListener("error", () => { loader.querySelector(".vltxt").textContent = "تعذّر تحميل الفيديو"; });
+  const seek = (e) => {
     const d = v.duration;
     if (!d || !isFinite(d)) return;
-    const r = prog.getBoundingClientRect();
-    const f = (r.right - e.clientX) / r.width;   // RTL: time grows from the right
-    v.currentTime = Math.min(1, Math.max(0, f)) * d;
+    const r = track.getBoundingClientRect();
+    v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d;
     paint();
-  });
-  wrap.append(v, big, prog);
+  };
+  let drag = false;
+  track.addEventListener("pointerdown", (e) => { e.stopPropagation(); drag = true; try { track.setPointerCapture(e.pointerId); } catch {} seek(e); });
+  track.addEventListener("pointermove", (e) => { if (drag) seek(e); });
+  track.addEventListener("pointerup", () => { drag = false; });
+  track.addEventListener("pointercancel", () => { drag = false; });
+  load(false);
+  wrap.append(v, loader, big, bar);
   return wrap;
 }
 function voiceNode(m) {
@@ -2276,63 +2332,125 @@ async function nativeCompressVideo(file, onProgress) {
     try { await FS.deleteFile({ path: outName, directory: "CACHE" }); } catch {}
   }
 }
+function pendingMsg(kind, url, onCancel) {
+  const box = $("msgs");
+  const wrap = el("div", { className: "m mine pending" + (kind === "video" ? " img" : "") });
+  let media;
+  if (kind === "video") {
+    media = el("video", { className: "pvid", src: url, preload: "metadata" });
+    media.setAttribute("playsinline", "");
+    media.muted = true;
+  } else media = el("img", { className: "pic", src: url, alt: "صورة" });
+  const txt = el("span", { className: "ptxt", textContent: kind === "video" ? "جارٍ تجهيز الفيديو…" : "جارٍ تجهيز الصورة…" });
+  const status = el("div", { className: "pstat" }, el("span", { className: "pspin" }), txt);
+  const bar = el("div", { className: "pbar" }, el("i", { className: "pfill" }));
+  const fill = bar.firstChild;
+  const cancel = el("button", { className: "pcancel", type: "button", title: "إلغاء" });
+  cancel.innerHTML = ICONS.x;
+  cancel.onclick = (e) => { e.stopPropagation(); if (onCancel) onCancel(); };
+  wrap.append(media, status, bar, cancel);
+  box.append(wrap);
+  box.scrollTop = box.scrollHeight;
+  return {
+    node: wrap,
+    set(text, pct) {
+      txt.textContent = text;
+      if (typeof pct === "number" && isFinite(pct)) { wrap.classList.remove("indet"); fill.style.width = Math.round(Math.max(0, Math.min(1, pct)) * 100) + "%"; }
+      else { wrap.classList.add("indet"); fill.style.width = "40%"; }
+    },
+    remove() { wrap.remove(); },
+  };
+}
 async function sendVideo(file) {
+  if (!current) return;
   const native = !!nativeVideoTool();
   if (!native && file.size > 20 * 1024 * 1024) { alert("الفيديو أكبر من 20 ميغابايت. اختر مقطعًا أقصر أو أقل حجمًا."); return; }
   if (native && file.size > 150 * 1024 * 1024) { alert("الفيديو أكبر من 150 ميغابايت. اختر مقطعًا أقصر."); return; }
+  const cid = current;
+  const rt = replyTo ? replyTo.id : null;
   const url = URL.createObjectURL(file);
-  const vid = el("video", { src: url, className: "prev-img", controls: true });
-  vid.setAttribute("playsinline", ""); vid.muted = true;
-  const err = el("p", { className: "err" });
-  const send = el("button", { className: "primary", textContent: "إرسال" });
-  const cancel = el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } });
-  send.onclick = async () => {
-    send.disabled = true;
+  let cancelled = false;
+  const pend = pendingMsg("video", url, () => {
+    cancelled = true;
+    const t = nativeVideoTool();
+    if (t) { try { t.VC.cancel({}); } catch {} }
+    pend.remove();
+    URL.revokeObjectURL(url);
+  });
+  (async () => {
     let blob = file, name = file.name || "فيديو", note = "";
     if (native && file.size > 4 * 1024 * 1024) {
-      err.textContent = "جارٍ ضغط الفيديو…";
+      pend.set("جارٍ ضغط الفيديو… 0%", 0);
       try {
-        const r = await nativeCompressVideo(file, (p) => { err.textContent = "جارٍ ضغط الفيديو… " + Math.round(p * 100) + "%"; });
-        if (r && r.blob && r.blob.size > 0 && r.blob.size < file.size) { blob = r.blob; name = (file.name || "فيديو").replace(/\.[^.]+$/, "") + ".mp4"; }
-        else { note = "تعذّر تصغير الحجم · رُفع الأصل"; }
+        const r = await nativeCompressVideo(file, (p) => { if (!cancelled) pend.set("جارٍ ضغط الفيديو… " + Math.round(p * 100) + "%", p); });
+        if (r && r.blob && r.blob.size > 0 && r.blob.size < file.size) {
+          blob = r.blob;
+          name = (file.name || "فيديو").replace(/\.[^.]+$/, "") + ".mp4";
+        } else note = "تعذّر تصغير الحجم · رُفع الأصل";
       } catch { note = "تعذّر ضغط الفيديو · رُفع الأصل"; }
     }
-    if (blob.size > 20 * 1024 * 1024) { err.textContent = "الفيديو أكبر من 20 ميغابايت" + (note ? " حتى بعد الضغط" : ""); send.disabled = false; return; }
-    err.textContent = "جارٍ الرفع…";
+    if (cancelled) return;
+    if (blob.size > 20 * 1024 * 1024) {
+      pend.remove(); URL.revokeObjectURL(url);
+      toast("الفيديو أكبر من 20 ميغابايت" + (note ? " حتى بعد الضغط" : ""));
+      return;
+    }
+    pend.set("جارٍ إرسال الفيديو…");
     const path = mediaPath("vid");
     const up = await sb.storage.from("media").upload(path, new Blob([blob], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
-    if (up.error) { err.textContent = "تعذّر رفع الفيديو"; send.disabled = false; return; }
-    const ok = await insertMessage({ kind: "file", media_path: path, body: `${name} · ${fmtSize(blob.size)}${note ? " · " + note : ""}` });
-    if (!ok) { await sb.storage.from("media").remove([path]); send.disabled = false; err.textContent = ""; return; }
-    URL.revokeObjectURL(url); closeModal();
-  };
-  openModal(vid, err, el("div", { className: "sheet" }, send, cancel));
+    if (up.error) { pend.remove(); URL.revokeObjectURL(url); toast("تعذّر رفع الفيديو"); return; }
+    const { error } = await sb.from("messages").insert({
+      conversation_id: cid, sender_id: me.id, reply_to: rt, kind: "file", media_path: path,
+      body: `${name} · ${fmtSize(blob.size)}${note ? " · " + note : ""}`,
+    });
+    pend.remove();
+    URL.revokeObjectURL(url);
+    if (error) { await sb.storage.from("media").remove([path]); toast("تعذّر إرسال الفيديو"); return; }
+    sendPop();
+    if (current === cid) { setReply(null); await fetchMsgs(true); }
+    refreshSummary();
+  })();
 }
 $("img-file").onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file || !current) return;
   if ((file.type || "").startsWith("video/") || VID_EXT.test(file.name || "")) { sendVideo(file); return; }
-  let blob;
-  try { blob = await compressImage(file); }
-  catch (ex) { alert(ex.message === "input_too_big" ? "الصورة كبيرة جدًا" : ex.message === "too_big" ? "تعذّر تصغير الصورة" : "هذا ليس ملف صورة"); return; }
-  const url = URL.createObjectURL(blob);
+  const cid = current;
+  const rt = replyTo ? replyTo.id : null;
+  const url = URL.createObjectURL(file);
+  const preview = el("img", { src: url, className: "prev-img", alt: "صورة" });
   const cap = el("input", { placeholder: "تعليق (اختياري)", maxLength: 500 });
   const err = el("p", { className: "err" });
   const send = el("button", { className: "primary", textContent: "إرسال" });
   const cancel = el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } });
+  // the preview opens at once; compression happens in the background
+  const ready = (async () => {
+    try { return { blob: await compressImage(file) }; }
+    catch (ex) { return { error: ex }; }
+  })();
+  openModal(preview, cap, err, el("div", { className: "sheet" }, send, cancel));
   send.onclick = async () => {
-    send.disabled = true; err.textContent = "";
+    send.disabled = true; err.textContent = "جارٍ الرفع…";
+    const res = await ready;
+    if (res.error) {
+      err.textContent = res.error.message === "input_too_big" ? "الصورة كبيرة جدًا" : res.error.message === "too_big" ? "تعذّر تصغير الصورة" : "هذا ليس ملف صورة";
+      send.disabled = false; return;
+    }
+    const blob = res.blob || file;
     const path = mediaPath("jpg");
     const up = await sb.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
     if (up.error) { err.textContent = "تعذّر رفع الصورة"; send.disabled = false; return; }
-    const ok = await insertMessage({ kind: "image", media_path: path, body: cap.value.trim() });
-    if (!ok) { await sb.storage.from("media").remove([path]); send.disabled = false; return; }
+    const { error } = await sb.from("messages").insert({
+      conversation_id: cid, sender_id: me.id, reply_to: rt, kind: "image", media_path: path, body: cap.value.trim(),
+    });
+    if (error) { await sb.storage.from("media").remove([path]); err.textContent = "تعذّر إرسال الصورة"; send.disabled = false; return; }
+    sendPop();
+    if (current === cid) { setReply(null); await fetchMsgs(true); }
+    refreshSummary();
     URL.revokeObjectURL(url); closeModal();
   };
-  openModal(el("img", { src: url, className: "prev-img" }), cap, err, el("div", { className: "sheet" }, send, cancel));
 };
-
 // ---------- voice messages ----------
 let recorder = null, voice = null;
 function voiceUI(state) {   // idle | rec | prev
