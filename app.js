@@ -306,6 +306,7 @@ async function lnInit() {
   if (!L || lnBound) return;
   lnBound = true;
   try {
+    if (L.createChannel) await L.createChannel({ id: "chatra_msgs", name: "رسائل Chat.ra", description: "تنبيهات الرسائل", importance: 5, visibility: 1, vibration: true, lights: true });
     await L.registerActionTypes({ types: [{ id: "CHATRA_MSG", actions: [{ id: "reply", title: "رد", input: true }] }] });
     await L.addListener("localNotificationActionPerformed", (ev) => {
       const x = (ev.notification && ev.notification.extra) || {};
@@ -337,6 +338,11 @@ async function quickReply(cid, body) {
   refreshSummary();
 }
 function kindLabel(k) { return k === "image" ? "صورة" : k === "video" ? "فيديو" : k === "voice" ? "رسالة صوتية" : k === "sticker" ? "ملصق" : k === "file" ? "ملف" : k === "location" ? "موقع" : k === "poll" ? "استطلاع" : "رسالة جديدة"; }
+function mentionsMe(body) {
+  const un = me && profiles[me.id] && profiles[me.id].username;
+  if (!un || !body) return false;
+  try { return new RegExp("(^|[^a-z0-9_])@" + un.toLowerCase() + "([^a-z0-9_]|$)", "i").test(body); } catch { return false; }
+}
 async function notifyMsg(m) {
   const L = LN();
   if (!L || !me || m.sender_id === me.id) return;
@@ -347,8 +353,9 @@ async function notifyMsg(m) {
   const who = (profiles[m.sender_id] && profiles[m.sender_id].display_name) || "رسالة";
   const c = convs.find((x) => x.id === m.conversation_id);
   const title = c && c.kind === "group" ? c.title + " · " + who : who;
-  const body = m.kind === "text" ? (m.body || "").slice(0, 120) : kindLabel(m.kind);
-  try { await L.schedule({ notifications: [{ id: lnId(m.conversation_id), title, body, extra: { cid: m.conversation_id }, actionTypeId: "CHATRA_MSG" }] }); } catch {}
+  let body = m.kind === "text" ? (m.body || "").slice(0, 120) : kindLabel(m.kind);
+  if (c && c.kind === "group" && m.kind === "text" && mentionsMe(m.body)) body = "تم ذكرك: " + body;
+  try { await L.schedule({ notifications: [{ id: lnId(m.conversation_id), title, body, channelId: "chatra_msgs", extra: { cid: m.conversation_id }, actionTypeId: "CHATRA_MSG" }] }); } catch {}
 }
 function addLocalNotifControls(card) {
   const nmsg = el("small", { className: "sub" });
@@ -406,7 +413,7 @@ function renderSettings() {
     db.onclick = async () => {
       db.disabled = true;
       const old = me.avatar_path;
-      const { error } = await sb.from("profiles").update({ avatar_path: null }).eq("id", me.id);
+      const { error } = await sb.rpc("set_my_avatar", { path: null });
       if (error) { db.disabled = false; return; }
       me.avatar_path = null; if (profiles[me.id]) profiles[me.id].avatar_path = null;
       if (old) { try { await sb.storage.from("avatars").remove([old]); } catch {} }
@@ -414,7 +421,17 @@ function renderSettings() {
     };
     accBtns.append(db);
   }
-  pg.append(scard("الحساب", avRow, accBtns));
+  const bioIn = el("input", { value: me.bio || "", placeholder: "نبذة قصيرة عنك", maxlength: "140" });
+  const bioBtn = el("button", { textContent: "حفظ النبذة" });
+  bioBtn.onclick = async () => {
+    bioBtn.disabled = true;
+    const v = bioIn.value.trim();
+    const { error } = await sb.rpc("set_my_bio", { p: v });
+    if (!error) { me.bio = v; if (profiles[me.id]) profiles[me.id].bio = v; }
+    bioBtn.disabled = false;
+  };
+  pg.append(scard("الحساب", avRow, accBtns, el("div", { className: "row" }, bioIn, bioBtn)));
+  pg.append(scard("الدعم", el("div", { className: "row" }, el("button", { textContent: "البلاغات والدعم", onclick: showReports }))));
 
   // المظهر
   pg.append(scard("المظهر",
@@ -568,7 +585,7 @@ function cropAvatar(file) {
         const up = await sb.storage.from("avatars").upload(path, blob, { contentType: "image/jpeg" });
         if (up.error) throw up.error;
         const old = me.avatar_path;
-        const u2 = await sb.from("profiles").update({ avatar_path: path }).eq("id", me.id);
+        const u2 = await sb.rpc("set_my_avatar", { path });
         if (u2.error) throw u2.error;
         me.avatar_path = path; if (profiles[me.id]) profiles[me.id].avatar_path = path;
         if (old) { try { await sb.storage.from("avatars").remove([old]); } catch {} }
@@ -600,6 +617,7 @@ function nav(tab) {
     if (show) { p.classList.remove("pane-in"); void p.offsetWidth; p.classList.add("pane-in"); clearTimeout(p._pt); p._pt = setTimeout(() => p.classList.remove("pane-in"), 700); }
   });
   document.querySelectorAll("#bbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $("fab").classList.toggle("hidden", tab !== "chats");
   if (tab === "friends") { renderFriendList(); loadFriends(); }
   if (tab === "settings") renderSettings();
 }
@@ -720,6 +738,29 @@ $("add-form").onsubmit = async (e) => {
 };
 
 // profile card (used from group info, friends list and the chat header)
+async function loadSharedMedia(uid, box) {
+  const c = convs.find((x) => x.kind !== "group" && x.other && x.other.id === uid);
+  if (!c) return;
+  const { data } = await sb.from("messages").select("id,kind,media_path").eq("conversation_id", c.id).in("kind", ["image", "video"]).is("deleted_at", null).order("id", { ascending: false }).limit(24);
+  const items = (data || []).filter((m) => m.media_path);
+  if (!items.length) return;
+  box.append(el("h3", { className: "ptitle", textContent: "الوسائط المرسلة" }));
+  const grid = el("div", { className: "mgrid" });
+  items.forEach((m) => {
+    if (m.kind === "image") {
+      const img = el("img", { className: "mthumb", alt: "صورة", loading: "lazy" });
+      signedUrl(m.media_path, "media").then((u) => { img.src = u; });
+      img.onclick = () => { $("lightbox").querySelector("img").src = img.src; $("lightbox").classList.remove("hidden"); };
+      grid.append(img);
+    } else {
+      const v = el("video", { className: "mthumb", muted: true, preload: "metadata" });
+      signedUrl(m.media_path, "media").then((u) => { v.src = u; });
+      v.onclick = () => { closeModal(); openConv(c.id); };
+      grid.append(v);
+    }
+  });
+  box.append(grid);
+}
 async function showProfile(uid) {
   await cacheProfiles([uid]);
   const p = profiles[uid]; if (!p) return;
@@ -740,8 +781,9 @@ async function showProfile(uid) {
       actions.append(el("p", { className: "sub", textContent: "طلب الصداقة بانتظار القبول" }));
     }
   }
+  let blk = null;
   if (uid !== me.id) {
-    const blk = el("button", { className: iBlocked.has(uid) ? "" : "danger", textContent: iBlocked.has(uid) ? "إلغاء الحظر" : "حظر المستخدم" });
+    blk = el("button", { className: iBlocked.has(uid) ? "" : "danger", textContent: iBlocked.has(uid) ? "إلغاء الحظر" : "حظر المستخدم" });
     blk.onclick = async () => {
       blk.disabled = true;
       if (iBlocked.has(uid)) await sb.from("blocks").delete().eq("blocker", me.id).eq("blocked", uid);
@@ -751,22 +793,117 @@ async function showProfile(uid) {
       closeModal();
       renderConvs();
     };
-    actions.append(blk);
   }
+  if (me.is_admin && uid !== me.id) actions.append(el("button", { textContent: "الأجهزة والجلسات", onclick: () => adminDevices(uid) }));
   actions.append(el("button", { textContent: "إغلاق", onclick: closeModal }));
+  if (blk) actions.append(blk);
+  const avBig = el("div", { className: "center" }, avatarNode(p, "big"));
+  avBig.style.cursor = "zoom-in";
+  avBig.onclick = () => { const im = avBig.querySelector("img"); if (im && im.src) { $("lightbox").querySelector("img").src = im.src; $("lightbox").classList.remove("hidden"); } };
+  const mediaBox = el("div", { className: "pmedia" });
+  if (uid !== me.id) loadSharedMedia(uid, mediaBox);
   openModal(
-    el("div", { className: "center" }, avatarNode(p, "big")),
+    avBig,
     el("h2", { className: "engrave", textContent: p.display_name }),
-    el("p", { className: "sub", textContent: "@" + p.username }),
+    el("p", { className: "sub", textContent: "@" + p.username }), ...(p.bio ? [el("p", { className: "sub bio", textContent: p.bio })] : []), mediaBox,
     el("p", {}, el("span", { className: "dot" + (isOnline(profiles[uid]) ? " on" : "") }), statusText(profiles[uid])),
     msg, actions);
+}
+
+// ---------- reports ----------
+async function showReports() {
+  const admin = !!me.is_admin;
+  const list = el("div");
+  const err = el("p", { className: "err" });
+  const reload = async () => {
+    list.replaceChildren();
+    const { data, error } = await sb.from("reports").select("*").order("id", { ascending: false }).limit(50);
+    if (error) { err.textContent = "تعذّر تحميل البلاغات: " + (error.message || error.code || ""); return; }
+    err.textContent = "";
+    if (!data || !data.length) { list.append(el("p", { className: "empty", textContent: "لا توجد بلاغات" })); return; }
+    data.forEach((r) => {
+      const card = el("div", { className: "repcard" }, el("p", { textContent: r.body }), el("small", { className: "sub", textContent: fmtList(r.created_at) }));
+      if (admin) {
+        const rta = el("textarea", { rows: 2, maxLength: 1000, placeholder: "الرد — يظهر للمستخدم باسم «دعم البلاغات»" });
+        rta.value = r.reply || "";
+        const rb = el("button", { textContent: r.reply ? "تحديث الرد" : "رد" });
+        rb.onclick = async () => {
+          rb.disabled = true;
+          await sb.from("reports").update({ reply: rta.value.trim(), replied_at: new Date().toISOString() }).eq("id", r.id);
+          rb.disabled = false; reload();
+        };
+        card.append(rta, rb);
+      } else if (r.reply) {
+        card.append(el("div", { className: "reprep" }, el("b", { textContent: "دعم البلاغات" }), el("p", { textContent: r.reply })));
+      }
+      list.append(card);
+    });
+  };
+  const kids = [el("h2", { className: "engrave", textContent: "البلاغات" }), err];
+  if (!admin) {
+    const ta = el("textarea", { rows: 5, maxLength: 1000, placeholder: "اكتب بلاغك هنا" });
+    const send = el("button", { className: "primary", textContent: "إرسال البلاغ" });
+    send.onclick = async () => {
+      const b = ta.value.trim(); if (!b) return;
+      send.disabled = true;
+      const { error } = await sb.from("reports").insert({ reporter: me.id, body: b });
+      send.disabled = false;
+      if (error) { err.textContent = "تعذّر إرسال البلاغ"; return; }
+      ta.value = ""; reload();
+    };
+    kids.push(ta, send);
+  }
+  kids.push(list, el("button", { textContent: "إغلاق", onclick: closeModal }));
+  openModal(...kids);
+  reload();
+}
+$("report-link").onclick = () => {
+  const ta = el("textarea", { rows: 5, maxLength: 1000, placeholder: "اكتب بلاغك هنا" });
+  const err = el("p", { className: "err" });
+  const send = el("button", { className: "primary", textContent: "إرسال البلاغ" });
+  send.onclick = async () => {
+    const b = ta.value.trim(); if (!b) return;
+    send.disabled = true;
+    const { error } = await sb.from("reports").insert({ body: b });
+    send.disabled = false;
+    if (error) { err.textContent = "تعذّر إرسال البلاغ"; return; }
+    closeModal();
+    alert("وصل بلاغك. شكرًا لك");
+  };
+  openModal(el("h2", { className: "engrave", textContent: "الإبلاغ عن مشكلة" }), ta, err,
+    el("div", { className: "sheet" }, send, el("button", { textContent: "إلغاء", onclick: closeModal })));
+};
+
+// ---------- admin: user devices ----------
+function deviceLabel(ua) {
+  if (!ua) return "جهاز غير معروف";
+  const os = /android/i.test(ua) ? "أندرويد" : (/iphone|ipad/i.test(ua) ? "آيفون" : (/windows/i.test(ua) ? "ويندوز" : (/mac os x|macintosh/i.test(ua) ? "ماك" : (/linux/i.test(ua) ? "لينكس" : "نظام غير معروف"))));
+  const br = /wv\)|capacitor/i.test(ua) ? "تطبيق Chat.ra" : (/edg\//i.test(ua) ? "متصفح Edge" : (/chrome\//i.test(ua) ? "متصفح Chrome" : (/firefox\//i.test(ua) ? "متصفح Firefox" : (/safari\//i.test(ua) ? "متصفح Safari" : ""))));
+  return br ? br + " على " + os : os;
+}
+async function adminDevices(uid) {
+  const list = el("ul", { className: "list" });
+  openModal(el("h2", { className: "engrave", textContent: "الأجهزة والجلسات" }), list, el("button", { textContent: "إغلاق", onclick: closeModal }));
+  const { data, error } = await sb.rpc("admin_list_devices", { uid });
+  list.replaceChildren();
+  if (error || !data || !data.length) { list.append(el("p", { className: "empty", textContent: "لا توجد جلسات نشطة" })); return; }
+  data.forEach((d) => {
+    const kick = el("button", { className: "danger", textContent: "طرد" });
+    kick.onclick = async () => {
+      kick.disabled = true;
+      await sb.rpc("admin_kick_device", { p_session: d.session_id });
+      adminDevices(uid);
+    };
+    const ua = deviceLabel(d.user_agent);
+    list.append(el("li", {}, el("span", { className: "grow" }, el("b", { textContent: ua }), el("small", { textContent: "آخر نشاط: " + fmtList(d.updated_at) })), kick));
+  });
 }
 
 // ---------- conversations ----------
 async function loadSummary() {
   const { data } = await sb.rpc("unread_summary");
   summary = {};
-  (data || []).forEach((r) => (summary[r.conversation_id] = { unread: Number(r.unread) || 0, last_at: r.last_at, last_id: r.last_id, last_kind: r.last_kind, last_body: r.last_body, last_sender: r.last_sender, last_deleted: r.last_deleted }));
+  (data || []).forEach((r) => (summary[r.conversation_id] = { unread: Number(r.unread) || 0, last_at: r.last_at, last_id: r.last_id, last_kind: r.last_kind, last_body: r.last_body, last_sender: r.last_sender, last_deleted: r.last_deleted, mentions: Number(r.mentions) || 0 }));
   // delivery catch-up: messages that arrived while the app was closed count as delivered once the device sees them
   (data || []).forEach((r) => { if (r.last_id) markDelivered(r.conversation_id, r.last_id); });
 }
@@ -778,7 +915,7 @@ function sortConvs() {
 async function loadPrefs() {
   const { data } = await sb.from("conv_prefs").select("*");
   prefs = {};
-  (data || []).forEach((r) => (prefs[r.conversation_id] = { pinned: r.pinned, muted: r.muted, archived: r.archived }));
+  (data || []).forEach((r) => (prefs[r.conversation_id] = { pinned: r.pinned, muted: r.muted, archived: r.archived, hidden_at: r.hidden_at }));
 }
 async function loadBlocks() {
   const { data } = await sb.from("blocks").select("*");
@@ -832,8 +969,10 @@ async function refreshProfiles() {
   if (current) updateHeader(false);
 }
 const unreadOf = (c) => (c.id === current ? 0 : (summary[c.id]?.unread || 0));
+const mentionsOf = (c) => (c.id === current ? 0 : (summary[c.id]?.mentions || 0));
+const isConvHidden = (c) => { const h = prefs[c.id]?.hidden_at; if (!h) return false; const la = summary[c.id]?.last_at; return !la || !(new Date(la).getTime() > new Date(h).getTime()); };
 function updateTitleBadge() {
-  const n = convs.reduce((a, c) => a + (prefs[c.id]?.muted ? 0 : unreadOf(c)), 0);
+  const n = convs.reduce((a, c) => a + ((prefs[c.id]?.muted || isConvHidden(c)) ? 0 : unreadOf(c)), 0);
   document.title = (n ? `(${n}) ` : "") + "Chat.ra";
 }
 function listSnippet(s) {
@@ -858,6 +997,7 @@ function fmtList(d) {
   return dt.toLocaleDateString("ar", { day: "numeric", month: "short" });
 }
 function convVisible(c) {
+  if (isConvHidden(c)) return false;
   const arch = !!prefs[c.id]?.archived;
   if (chipFilter === "archived") { if (!arch) return false; }
   else if (arch) return false;
@@ -871,7 +1011,7 @@ let convSig = "";
 function renderConvs() {
   const ul = $("chat-list");
   const vis = convs.filter(convVisible);
-  const sig = JSON.stringify([chipFilter, current, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
+  const sig = JSON.stringify([chipFilter, current, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), mentionsOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
   if (sig === convSig && ul.children.length === vis.length) { updateTitleBadge(); return; }
   convSig = sig;
   const sc = ul.closest("section") || ul.parentElement;
@@ -888,6 +1028,7 @@ function renderConvs() {
     if (prev && s.last_sender === me.id) prev = "أنت: " + prev;
     else if (prev && c.kind === "group" && s.last_sender) { const n = profiles[s.last_sender]?.display_name; if (n) prev = n.split(" ")[0] + ": " + prev; }
     const meta = el("span", { className: "cmeta" }, el("small", { className: "ctime", textContent: fmtList(s && s.last_at) }));
+    if (mentionsOf(c)) meta.append(el("span", { className: "mnt" + (pr.muted ? " muted" : ""), textContent: "@" }));
     if (u) meta.append(el("span", { className: "unread" + (pr.muted ? " muted" : ""), textContent: u > 99 ? "99+" : String(u) }));
     const ico = el("i", { className: "cico" });
     ico.innerHTML = (pr.pinned ? SVG_PIN : "") + (pr.muted ? SVG_MUTE : "");
@@ -949,7 +1090,16 @@ $("conv-menu").onclick = () => {
   med.onclick = () => showMedia(c);
   const sch = el("button", { textContent: "جدولة رسالة" });
   sch.onclick = () => showScheduler(c);
-  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, med, pin, mute, arch, dis, sch, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  const del = el("button", { className: "danger", textContent: "حذف المحادثة" });
+  del.onclick = async () => {
+    if (!del.dataset.armed) { del.dataset.armed = "1"; del.textContent = "تأكيد الحذف"; return; }
+    del.disabled = true;
+    await sb.rpc("hide_conversation", { cid: c.id });
+    await loadPrefs(); closeModal();
+    if (current === c.id) $("back").click();
+    renderConvs();
+  };
+  openModal(el("h2", { className: "engrave", textContent: c.title }), el("div", { className: "sheet" }, med, pin, mute, arch, dis, sch, del, el("button", { textContent: "إغلاق", onclick: closeModal })));
 };
 $("search-btn").onclick = () => {
   searchOn = !searchOn;
@@ -1365,11 +1515,33 @@ function pauseAllMedia(except) {
 const VID_EXT = /\.(mp4|m4v|mov|webm|3gp|mkv|vid)$/i;   // uploads are stored as .vid so the storage mime check treats them as opaque bytes
 const isVid = (p) => VID_EXT.test(p || "");
 function videoNode(m) {
-  const v = el("video", { className: "pvid", controls: true, preload: "metadata" });
-  v.setAttribute("playsinline", ""); v.setAttribute("controlsList", "nodownload");
+  const wrap = el("div", { className: "vwrap" });
+  const v = el("video", { className: "pvid", preload: "metadata" });
+  v.setAttribute("playsinline", "");
   signedUrl(m.media_path, "media").then((u) => { if (u) v.src = u + "#t=0.1"; });
-  v.addEventListener("play", () => pauseAllMedia(v));
-  return v;
+  const big = el("button", { className: "vbig", type: "button", title: "تشغيل" });
+  big.innerHTML = ICONS.play;
+  const prog = el("div", { className: "vprog" }, el("i", { className: "vfill" }));
+  const fill = prog.firstChild;
+  const paint = () => { const d = v.duration; fill.style.width = (d && isFinite(d) ? Math.min(100, (v.currentTime / d) * 100) : 0) + "%"; };
+  const toggle = (e) => { if (e) e.stopPropagation(); if (v.paused) v.play().catch(() => {}); else v.pause(); };
+  big.onclick = toggle;
+  v.addEventListener("click", toggle);
+  v.addEventListener("timeupdate", paint);
+  v.addEventListener("play", () => { pauseAllMedia(v); wrap.classList.add("playing"); });
+  v.addEventListener("pause", () => wrap.classList.remove("playing"));
+  v.addEventListener("ended", () => wrap.classList.remove("playing"));
+  prog.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const d = v.duration;
+    if (!d || !isFinite(d)) return;
+    const r = prog.getBoundingClientRect();
+    const f = (r.right - e.clientX) / r.width;   // RTL: time grows from the right
+    v.currentTime = Math.min(1, Math.max(0, f)) * d;
+    paint();
+  });
+  wrap.append(v, big, prog);
+  return wrap;
 }
 function voiceNode(m) {
   const secs = Math.max(0, parseInt(m.body) || 0);
@@ -1496,6 +1668,7 @@ function buildBubble(m) {
   if (rs && kind !== "deleted") {
     const counts = {};
     Object.values(rs).forEach((e) => (counts[e] = (counts[e] || 0) + 1));
+    bubble.classList.add("hasr");
     const row = el("div", { className: "reacts" });
     Object.entries(counts).forEach(([e, n]) => row.append(el("span", { className: "chip" + (rs[me.id] === e ? " mine" : ""), textContent: e + (n > 1 ? " " + n : "") })));
     bubble.append(row);
@@ -1504,7 +1677,6 @@ function buildBubble(m) {
   return bubble;
 }
 
-let ghostEl = null;
 async function addMsg(m, restoring) {
   if (m.id <= lastId) return;
   lastId = m.id;
@@ -1513,20 +1685,34 @@ async function addMsg(m, restoring) {
   const bubble = buildBubble(m);
   els.set(m.id, bubble);
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
-  const flying = ghostEl && m.sender_id === me.id && !restoring ? ghostEl : null;
-  if (flying) { ghostEl = null; bubble.style.visibility = "hidden"; }
   box.append(bubble);
   if (near || m.sender_id === me.id) box.scrollTop = box.scrollHeight;
-  if (flying) {
-    let done = false;
-    const reveal = () => { if (done) return; done = true; bubble.style.visibility = ""; bubble.classList.add("landed"); flying.classList.add("gone"); setTimeout(() => flying.remove(), 220); };
-    const an = flying.getAnimations()[0];
-    if (an && an.playState !== "finished") an.finished.then(reveal, reveal); else reveal();
-    setTimeout(reveal, 1200);
-  }
   updateTicks();
 }
 
+async function saveMedia(m) {
+  const u = await signedUrl(m.media_path, "media");
+  if (!u) { toast("تعذّر الحفظ"); return; }
+  const ext = (m.media_path.split(".").pop() || "bin").toLowerCase();
+  const name = "chatra-" + m.id + "." + ext;
+  try {
+    const res = await fetch(u);
+    const blob = await res.blob();
+    const FS = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Filesystem;
+    if (IN_APP && FS) {
+      const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = no; r.readAsDataURL(blob); });
+      await FS.writeFile({ path: name, data: b64, directory: "DOCUMENTS", recursive: true });
+      toast("تم الحفظ في الجهاز");
+    } else {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast("بدأ التنزيل");
+    }
+  } catch { toast("تعذّر الحفظ"); }
+}
 function messageMenu(m) {
   if (!m || m.deleted_at) return;
   const mine = m.sender_id === me.id;
@@ -1548,6 +1734,7 @@ function messageMenu(m) {
     const b = els.get(m.id), mm = msgCache.get(m.id);
     if (b && mm) { const nb = buildBubble(mm); b.replaceWith(nb); els.set(m.id, nb); }
   } }));
+  if (m.kind === "image" || (m.kind === "file" && isVid(m.media_path))) btns.push(el("button", { textContent: "حفظ في الجهاز", onclick: async () => { closeModal(); await saveMedia(m); } }));
   if (m.kind === "text") btns.push(el("button", { textContent: "نسخ", onclick: async () => { try { await navigator.clipboard.writeText(m.body); } catch {} closeModal(); } }));
   if (mine && m.kind === "text") btns.push(el("button", { textContent: "تعديل", onclick: () => editMessage(m) }));
   if (mine) {
@@ -1700,10 +1887,45 @@ function setReply(m) {
 $("reply-cancel").onclick = () => setReply(null);
 $("lightbox").onclick = () => { $("lightbox").classList.add("hidden"); $("lightbox").querySelector("img").src = ""; };
 
+const OUTBOX_KEY = "chatra_outbox_v1";
+const outbox = () => { try { return JSON.parse(localStorage.getItem(OUTBOX_KEY)) || []; } catch { return []; } };
+const saveOutbox = (o) => { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(o)); } catch {} };
+async function flushOutbox() {
+  const o = outbox();
+  if (!o.length || !me || !navigator.onLine) return;
+  const left = [];
+  let sent = 0;
+  for (let i = 0; i < o.length; i++) {
+    const it = o[i];
+    const row = { conversation_id: it.cid, sender_id: me.id, reply_to: null, body: it.body, kind: "text" };
+    if (it.mentions && it.mentions.length) row.mentions = it.mentions;
+    const { error } = await sb.from("messages").insert(row);
+    if (error) {
+      it.n = (it.n || 0) + 1;
+      if (it.n < 5) left.push(it);
+      left.push(...o.slice(i + 1));
+      break;
+    }
+    sent++;
+  }
+  saveOutbox(left);
+  if (sent) { if (current) fetchMsgs(); refreshSummary(); }
+}
+window.addEventListener("online", () => { flushOutbox(); });
+setInterval(flushOutbox, 25000);
 async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
   const { error } = await sb.from("messages").insert(row);
-  if (error) { alert("تعذّر إرسال الرسالة"); return false; }
+  if (error) {
+    if (fields.kind === "text") {
+      const o = outbox();
+      o.push({ cid: row.conversation_id, body: fields.body, mentions: fields.mentions || null, t: Date.now() });
+      saveOutbox(o);
+      toast("تعذّر الإرسال. ستُعاد المحاولة تلقائيًا");
+      return true;
+    }
+    alert("تعذّر إرسال الرسالة"); return false;
+  }
   sendPop();
   if (current) { delete drafts[current]; saveDrafts(); }
   setReply(null);
@@ -1711,36 +1933,28 @@ async function insertMessage(fields) {
   refreshSummary();
   return true;
 }
+$("send-btn").addEventListener("pointerdown", (e) => e.preventDefault());   // keep the keyboard open
 $("send-form").onsubmit = async (e) => {
   e.preventDefault();
   const body = $("msg-input").value.trim();
   if (!body || !current) return;
   $("msg-input").value = "";
-  flyGhost(body);
+  $("msg-input").focus();
   closeMention();
   const fields = { body, kind: "text" };
   const mts = mentionsIn(body, curConv());
   if (mts.length) fields.mentions = mts;
+  if (!navigator.onLine) {
+    const o = outbox();
+    o.push({ cid: current, body, mentions: mts.length ? mts : null, t: Date.now() });
+    saveOutbox(o);
+    toast("لا يوجد اتصال. ستُرسل الرسالة عند عودة الاتصال");
+    return;
+  }
   const lp = await fetchPreview(body);
   if (lp) fields.link_preview = lp;
-  if (!(await insertMessage(fields))) { $("msg-input").value = body; dropGhost(); }
+  if (!(await insertMessage(fields))) { $("msg-input").value = body; }
 };
-function dropGhost() { if (ghostEl) { const g = ghostEl; ghostEl = null; g.classList.add("gone"); setTimeout(() => g.remove(), 220); } }
-function flyGhost(text) {
-  if (REDUCED) return;
-  dropGhost();
-  const f = $("send-form").getBoundingClientRect(), mb = $("msgs").getBoundingClientRect();
-  const g = el("div", { className: "ghostmsg" }, el("span", { textContent: text.length > 160 ? text.slice(0, 160) + "…" : text }), el("small", { className: "gt", textContent: "الآن" }));
-  g.style.maxWidth = Math.round(mb.width * 0.78) + "px";
-  g.style.left = Math.round(mb.left + 14) + "px";
-  g.style.bottom = Math.round(window.innerHeight - mb.bottom + 14) + "px";
-  document.body.append(g);
-  const gr = g.getBoundingClientRect();
-  const dx = (f.left + f.width * 0.55) - (gr.left + gr.width / 2), dy = (f.top + 10) - gr.top;
-  g.animate([{ transform: `translate(${dx}px,${dy}px) scale(.86)`, opacity: 0.55 }, { transform: "none", opacity: 1 }], { duration: 360, easing: "cubic-bezier(.18,.9,.26,1.04)", fill: "backwards" });
-  ghostEl = g;
-  setTimeout(() => { if (ghostEl === g) dropGhost(); }, 5000);
-}
 function mentionsIn(body, c) {
   if (!c || c.kind !== "group") return [];
   const ids = [];
@@ -2028,8 +2242,44 @@ async function showMedia(c) {
 
 // ---------- images ----------
 function mediaPath(ext) { return `${current}/${me.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`; }
-function sendVideo(file) {
-  if (file.size > 20 * 1024 * 1024) { alert("الفيديو أكبر من 20 ميغابايت. اختر مقطعًا أقصر أو أقل حجمًا."); return; }
+function blobToB64(blob) {
+  return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = no; r.readAsDataURL(blob); });
+}
+function nativeVideoTool() {
+  const C = window.Capacitor;
+  if (!C || !C.isNativePlatform || !C.isNativePlatform()) return null;
+  const FS = C.Plugins && C.Plugins.Filesystem, VC = C.Plugins && C.Plugins.VideoCompress;
+  return FS && VC ? { FS, VC } : null;
+}
+async function nativeCompressVideo(file, onProgress) {
+  const t = nativeVideoTool();
+  if (!t) return null;
+  const { FS, VC } = t;
+  const tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const ext = (file.name && file.name.includes(".")) ? file.name.split(".").pop() : "mp4";
+  const inName = "vcin-" + tag + "." + ext, outName = "vcout-" + tag + ".mp4";
+  let handle = null;
+  try {
+    await FS.writeFile({ path: inName, data: await blobToB64(file), directory: "CACHE", recursive: true });
+    const inUri = (await FS.getUri({ path: inName, directory: "CACHE" })).uri;
+    const outUri = (await FS.getUri({ path: outName, directory: "CACHE" })).uri.replace(/^file:\/\//, "");
+    try { handle = await VC.addListener("progress", (e) => { if (onProgress) onProgress(Math.max(0, Math.min(1, (e && e.pct) || 0))); }); } catch {}
+    const res = await VC.compress({ inputPath: inUri, outputPath: outUri, maxHeight: 720, bitrate: 1500000 });
+    const out = await FS.readFile({ path: outName, directory: "CACHE" });
+    const bin = atob(out.data || "");
+    const buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    return { blob: new Blob([buf], { type: "video/mp4" }), ms: (res && res.ms) || 0 };
+  } finally {
+    if (handle) { try { handle.remove(); } catch {} }
+    try { await FS.deleteFile({ path: inName, directory: "CACHE" }); } catch {}
+    try { await FS.deleteFile({ path: outName, directory: "CACHE" }); } catch {}
+  }
+}
+async function sendVideo(file) {
+  const native = !!nativeVideoTool();
+  if (!native && file.size > 20 * 1024 * 1024) { alert("الفيديو أكبر من 20 ميغابايت. اختر مقطعًا أقصر أو أقل حجمًا."); return; }
+  if (native && file.size > 150 * 1024 * 1024) { alert("الفيديو أكبر من 150 ميغابايت. اختر مقطعًا أقصر."); return; }
   const url = URL.createObjectURL(file);
   const vid = el("video", { src: url, className: "prev-img", controls: true });
   vid.setAttribute("playsinline", ""); vid.muted = true;
@@ -2037,11 +2287,22 @@ function sendVideo(file) {
   const send = el("button", { className: "primary", textContent: "إرسال" });
   const cancel = el("button", { textContent: "إلغاء", onclick: () => { URL.revokeObjectURL(url); closeModal(); } });
   send.onclick = async () => {
-    send.disabled = true; err.textContent = "جارٍ الرفع…";
+    send.disabled = true;
+    let blob = file, name = file.name || "فيديو", note = "";
+    if (native && file.size > 4 * 1024 * 1024) {
+      err.textContent = "جارٍ ضغط الفيديو…";
+      try {
+        const r = await nativeCompressVideo(file, (p) => { err.textContent = "جارٍ ضغط الفيديو… " + Math.round(p * 100) + "%"; });
+        if (r && r.blob && r.blob.size > 0 && r.blob.size < file.size) { blob = r.blob; name = (file.name || "فيديو").replace(/\.[^.]+$/, "") + ".mp4"; }
+        else { note = "تعذّر تصغير الحجم · رُفع الأصل"; }
+      } catch { note = "تعذّر ضغط الفيديو · رُفع الأصل"; }
+    }
+    if (blob.size > 20 * 1024 * 1024) { err.textContent = "الفيديو أكبر من 20 ميغابايت" + (note ? " حتى بعد الضغط" : ""); send.disabled = false; return; }
+    err.textContent = "جارٍ الرفع…";
     const path = mediaPath("vid");
-    const up = await sb.storage.from("media").upload(path, new Blob([file], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
+    const up = await sb.storage.from("media").upload(path, new Blob([blob], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
     if (up.error) { err.textContent = "تعذّر رفع الفيديو"; send.disabled = false; return; }
-    const ok = await insertMessage({ kind: "file", media_path: path, body: `${file.name || "فيديو"} · ${fmtSize(file.size)}` });
+    const ok = await insertMessage({ kind: "file", media_path: path, body: `${name} · ${fmtSize(blob.size)}${note ? " · " + note : ""}` });
     if (!ok) { await sb.storage.from("media").remove([path]); send.disabled = false; err.textContent = ""; return; }
     URL.revokeObjectURL(url); closeModal();
   };
@@ -2079,9 +2340,11 @@ function voiceUI(state) {   // idle | rec | prev
   $("voice-prev").classList.toggle("hidden", state !== "prev");
   $("send-form").classList.toggle("hidden", state !== "idle" || convBlocked());
   $("blocked-note").classList.toggle("hidden", state !== "idle" || !convBlocked());
+  if (state === "prev") { try { $("vp-audio").currentTime = 0; } catch {} vpPaint(); }
 }
 function cancelVoice() {
   if (recorder) { recorder.cancel(); recorder = null; }
+  try { $("vp-audio").pause(); } catch {}
   if (voice) { URL.revokeObjectURL(voice.url); voice = null; }
   voiceUI("idle");
 }
@@ -2130,6 +2393,32 @@ $("rec-stop").onclick = async () => {
   voiceUI("prev");
 };
 $("vp-cancel").onclick = cancelVoice;
+// custom player row over the hidden <audio id="vp-audio">
+const vpAudio = $("vp-audio");
+function vpPaint() {
+  const d = isFinite(vpAudio.duration) && vpAudio.duration > 0 ? vpAudio.duration : (voice ? voice.secs : 0);
+  const t = vpAudio.currentTime || 0;
+  $("vp-fill").style.width = (d ? Math.min(100, (t / d) * 100) : 0) + "%";
+  $("vp-time").textContent = fmtSecs(Math.round(t)) + " / " + fmtSecs(Math.round(d));
+}
+$("vp-play").onclick = (e) => {
+  e.preventDefault();
+  if (!vpAudio.src) return;
+  if (vpAudio.paused) vpAudio.play().catch(() => {}); else vpAudio.pause();
+};
+vpAudio.addEventListener("play", () => { $("vp-play").innerHTML = ICONS.pause; });
+vpAudio.addEventListener("pause", () => { $("vp-play").innerHTML = ICONS.play; });
+vpAudio.addEventListener("timeupdate", vpPaint);
+vpAudio.addEventListener("loadedmetadata", vpPaint);
+vpAudio.addEventListener("ended", () => { try { vpAudio.currentTime = 0; } catch {} vpPaint(); });
+$("vp-prog").addEventListener("click", (e) => {
+  const d = isFinite(vpAudio.duration) && vpAudio.duration > 0 ? vpAudio.duration : 0;
+  if (!d) return;
+  const r = $("vp-prog").getBoundingClientRect();
+  const f = (r.right - e.clientX) / r.width;   // RTL: time grows from the right
+  vpAudio.currentTime = Math.min(1, Math.max(0, f)) * d;
+  vpPaint();
+});
 $("vp-send").onclick = async () => {
   if (!voice || !current) return;
   const v = voice;
