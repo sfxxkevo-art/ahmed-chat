@@ -25,7 +25,7 @@ jobs:
         run: |
           mkdir app && cd app
           npm init -y
-          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/local-notifications@6 @capacitor/push-notifications@6
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/local-notifications@6 @capacitor/push-notifications@6 @capacitor/filesystem@6
           mkdir www
           cp ../index.html ../app.js ../media.js ../stickers.js ../deco.js ../config.js ../style.css ../manifest.webmanifest www/
           cp ../1-icon-512.png ../2-icon-192.png ../3-apple-touch-icon.png ../4-favicon-64.png www/
@@ -69,6 +69,14 @@ jobs:
           }
           GRADLE
           echo "apply plugin: 'com.google.gms.google-services'" >> android/app/build.gradle
+          cat >> android/app/build.gradle <<'GRADLE'
+          dependencies {
+              implementation "androidx.media3:media3-transformer:1.4.1"
+              implementation "androidx.media3:media3-effect:1.4.1"
+              implementation "androidx.media3:media3-common:1.4.1"
+          }
+          GRADLE
+          grep -c media3 android/app/build.gradle
           tail -2 android/app/build.gradle
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" /><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><uses-permission android:name="android.permission.WAKE_LOCK" />#' "$M"
@@ -128,6 +136,118 @@ jobs:
               }
           }
           JAVA
+          cat > $P/VideoCompressPlugin.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.net.Uri;
+          import android.os.Handler;
+          import android.os.Looper;
+          import androidx.media3.common.Effect;
+          import androidx.media3.common.MediaItem;
+          import androidx.media3.common.MimeTypes;
+          import androidx.media3.effect.Presentation;
+          import androidx.media3.transformer.Composition;
+          import androidx.media3.transformer.DefaultEncoderFactory;
+          import androidx.media3.transformer.EditedMediaItem;
+          import androidx.media3.transformer.Effects;
+          import androidx.media3.transformer.ExportException;
+          import androidx.media3.transformer.ExportResult;
+          import androidx.media3.transformer.ProgressHolder;
+          import androidx.media3.transformer.Transformer;
+          import androidx.media3.transformer.VideoEncoderSettings;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.util.Collections;
+
+          @CapacitorPlugin(name = "VideoCompress")
+          public class VideoCompressPlugin extends Plugin {
+              private Transformer transformer;
+              private PluginCall pending;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private boolean running = false;
+              private long startedAt = 0L;
+
+              @PluginMethod
+              public void compress(PluginCall call) {
+                  final String input = call.getString("inputPath");
+                  final String output = call.getString("outputPath");
+                  final int maxHeight = call.getInt("maxHeight", 720);
+                  final int bitrate = call.getInt("bitrate", 1500000);
+                  if (input == null || output == null) { call.reject("missing_path"); return; }
+                  if (running) { call.reject("busy"); return; }
+                  running = true;
+                  pending = call;
+                  startedAt = System.currentTimeMillis();
+                  try {
+                      MediaItem mediaItem = MediaItem.fromUri(Uri.parse(input));
+                      Effect scale = Presentation.createForHeight(maxHeight);
+                      EditedMediaItem item = new EditedMediaItem.Builder(mediaItem)
+                          .setEffects(new Effects(Collections.<Effect>emptyList(), Collections.singletonList(scale)))
+                          .build();
+                      DefaultEncoderFactory encoder = new DefaultEncoderFactory.Builder(getContext())
+                          .setRequestedVideoEncoderSettings(new VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                          .build();
+                      transformer = new Transformer.Builder(getContext())
+                          .setVideoMimeType(MimeTypes.VIDEO_H264)
+                          .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                          .setEncoderFactory(encoder)
+                          .addListener(new Transformer.Listener() {
+                              @Override
+                              public void onCompleted(Composition composition, ExportResult exportResult) { finish(null); }
+                              @Override
+                              public void onError(Composition composition, ExportResult exportResult, ExportException exportException) { finish(String.valueOf(exportException.getMessage())); }
+                          })
+                          .build();
+                      transformer.start(item, output);
+                      poll();
+                  } catch (Exception e) {
+                      finish(String.valueOf(e.getMessage()));
+                  }
+              }
+
+              private void poll() {
+                  handler.postDelayed(new Runnable() {
+                      @Override public void run() {
+                          if (!running || transformer == null) return;
+                          try {
+                              ProgressHolder holder = new ProgressHolder();
+                              if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                  JSObject o = new JSObject();
+                                  o.put("pct", holder.progress);
+                                  notifyListeners("progress", o);
+                              }
+                          } catch (Exception ignored) { }
+                          handler.postDelayed(this, 500);
+                      }
+                  }, 500);
+              }
+
+              private void finish(String error) {
+                  handler.removeCallbacksAndMessages(null);
+                  running = false;
+                  transformer = null;
+                  PluginCall c = pending;
+                  pending = null;
+                  if (c == null) return;
+                  if (error == null) {
+                      JSObject r = new JSObject();
+                      r.put("ms", System.currentTimeMillis() - startedAt);
+                      c.resolve(r);
+                  } else {
+                      c.reject(error);
+                  }
+              }
+
+              @PluginMethod
+              public void cancel(PluginCall call) {
+                  if (transformer != null) transformer.cancel();
+                  finish("cancelled");
+                  call.resolve();
+              }
+          }
+          JAVA
           cat > $P/MainActivity.java <<'JAVA'
           package com.ahmedchat.app;
           import android.os.Bundle;
@@ -136,6 +256,7 @@ jobs:
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(BatteryPlugin.class);
+                  registerPlugin(VideoCompressPlugin.class);
                   super.onCreate(savedInstanceState);
               }
           }
