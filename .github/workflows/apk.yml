@@ -1,0 +1,617 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/apk.yml'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Create Capacitor shell with bundled web app
+        env:
+          CHATRA_KS_PASS: ${{ secrets.CHATRA_KS_PASS }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          mkdir app && cd app
+          npm init -y
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/local-notifications@6 @capacitor/filesystem@6 @capawesome/capacitor-badge@6
+          mkdir www
+          cp ../index.html ../app.js ../media.js ../stickers.js ../deco.js ../config.js ../style.css ../manifest.webmanifest www/
+          cp ../1-icon-512.png ../2-icon-192.png ../3-apple-touch-icon.png ../4-favicon-64.png www/
+          ls www
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.ahmedchat.app",
+            "appName": "Chat.ra",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https",
+              "cleartext": false
+            }
+          }
+          JSON
+          npx cap add android
+          npx cap sync android
+          cp ../google-services.json android/app/google-services.json
+          sed -i 's#classpath "com.android.tools.build:gradle:\([^"]*\)"#classpath "com.android.tools.build:gradle:\1"\n        classpath "com.google.gms:google-services:4.4.2"#' android/build.gradle
+          grep -c google-services android/build.gradle
+          echo "${{ secrets.CHATRA_KEYSTORE_B64 }}" | base64 -d > android/keystore.jks
+          ls -la android/keystore.jks
+          cat >> android/app/build.gradle <<'GRADLE'
+          android {
+              signingConfigs {
+                  chatra {
+                      storeFile file('../keystore.jks')
+                      storePassword System.getenv('CHATRA_KS_PASS')?.trim()
+                      keyAlias 'chatra'
+                      keyPassword System.getenv('CHATRA_KS_PASS')?.trim()
+                  }
+              }
+              defaultConfig {
+                  versionCode Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')
+                  versionName '1.0.' + (System.getenv('VERSION_CODE') ?: '1')
+              }
+              buildTypes {
+                  debug { signingConfig signingConfigs.chatra }
+                  release { signingConfig signingConfigs.chatra }
+              }
+          }
+          GRADLE
+          echo "apply plugin: 'com.google.gms.google-services'" >> android/app/build.gradle
+          cat >> android/app/build.gradle <<'GRADLE'
+          dependencies {
+              implementation platform("com.google.firebase:firebase-bom:33.7.0")
+              implementation "com.google.firebase:firebase-messaging"
+              implementation "androidx.media3:media3-transformer:1.4.1"
+              implementation "androidx.media3:media3-effect:1.4.1"
+              implementation "androidx.media3:media3-common:1.4.1"
+          }
+          GRADLE
+          grep -c media3 android/app/build.gradle
+          tail -2 android/app/build.gradle
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" /><uses-permission android:name="android.permission.RECORD_AUDIO" /><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /><uses-permission android:name="android.permission.POST_NOTIFICATIONS" /><uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" /><uses-permission android:name="android.permission.WAKE_LOCK" /><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />#' "$M"
+          sed -i 's#</application>#<meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="chatra_msgs" /></application>#' "$M"
+          grep -c default_notification_channel_id "$M"
+          sed -i 's#</application>#<service android:name="com.ahmedchat.app.ChatraMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service><receiver android:name="com.ahmedchat.app.ChatraReplyReceiver" android:exported="false" /></application>#' "$M"
+          grep -c ChatraMessagingService "$M"
+          grep -c ChatraReplyReceiver "$M"
+      - name: Write the app native plugins
+        env:
+          CHATRA_KS_PASS: ${{ secrets.CHATRA_KS_PASS }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          cd app
+          M=android/app/src/main/AndroidManifest.xml
+          P=android/app/src/main/java/com/ahmedchat/app
+          ls $P
+          cat > $P/BatteryPlugin.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.PowerManager;
+          import android.provider.Settings;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          @CapacitorPlugin(name = "Battery")
+          public class BatteryPlugin extends Plugin {
+              @PluginMethod
+              public void status(PluginCall call) {
+                  boolean ign = true;
+                  if (Build.VERSION.SDK_INT >= 23) {
+                      PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                      ign = pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+                  }
+                  JSObject r = new JSObject();
+                  r.put("ignoring", ign);
+                  call.resolve(r);
+              }
+              @PluginMethod
+              public void request(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                      i.setData(Uri.parse("package:" + getContext().getPackageName()));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject(String.valueOf(e.getMessage()));
+                  }
+              }
+              @PluginMethod
+              public void appSettings(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                      i.setData(Uri.parse("package:" + getContext().getPackageName()));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject(String.valueOf(e.getMessage()));
+                  }
+              }
+          }
+          JAVA
+          cat > $P/VideoCompressPlugin.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.net.Uri;
+          import android.os.Handler;
+          import android.os.Looper;
+          import androidx.media3.common.Effect;
+          import androidx.media3.common.audio.AudioProcessor;
+          import androidx.media3.common.MediaItem;
+          import androidx.media3.common.MimeTypes;
+          import androidx.media3.effect.Presentation;
+          import androidx.media3.transformer.Composition;
+          import androidx.media3.transformer.DefaultEncoderFactory;
+          import androidx.media3.transformer.EditedMediaItem;
+          import androidx.media3.transformer.Effects;
+          import androidx.media3.transformer.ExportException;
+          import androidx.media3.transformer.ExportResult;
+          import androidx.media3.transformer.ProgressHolder;
+          import androidx.media3.transformer.Transformer;
+          import androidx.media3.transformer.VideoEncoderSettings;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.util.Collections;
+
+          @CapacitorPlugin(name = "VideoCompress")
+          public class VideoCompressPlugin extends Plugin {
+              private Transformer transformer;
+              private PluginCall pending;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private boolean running = false;
+              private long startedAt = 0L;
+
+              @PluginMethod
+              public void compress(PluginCall call) {
+                  final String input = call.getString("inputPath");
+                  final String output = call.getString("outputPath");
+                  final int maxHeight = call.getInt("maxHeight", 720);
+                  final int bitrate = call.getInt("bitrate", 1500000);
+                  if (input == null || output == null) { call.reject("missing_path"); return; }
+                  if (running) { call.reject("busy"); return; }
+                  running = true;
+                  pending = call;
+                  startedAt = System.currentTimeMillis();
+                  try {
+                      MediaItem mediaItem = MediaItem.fromUri(Uri.parse(input));
+                      Effect scale = Presentation.createForHeight(maxHeight);
+                      EditedMediaItem item = new EditedMediaItem.Builder(mediaItem)
+                          .setEffects(new Effects(Collections.<AudioProcessor>emptyList(), Collections.singletonList(scale)))
+                          .build();
+                      DefaultEncoderFactory encoder = new DefaultEncoderFactory.Builder(getContext())
+                          .setRequestedVideoEncoderSettings(new VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                          .build();
+                      transformer = new Transformer.Builder(getContext())
+                          .setVideoMimeType(MimeTypes.VIDEO_H264)
+                          .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                          .setEncoderFactory(encoder)
+                          .addListener(new Transformer.Listener() {
+                              @Override
+                              public void onCompleted(Composition composition, ExportResult exportResult) { finish(null); }
+                              @Override
+                              public void onError(Composition composition, ExportResult exportResult, ExportException exportException) { finish(String.valueOf(exportException.getMessage())); }
+                          })
+                          .build();
+                      transformer.start(item, output);
+                      poll();
+                  } catch (Exception e) {
+                      finish(String.valueOf(e.getMessage()));
+                  }
+              }
+
+              private void poll() {
+                  handler.postDelayed(new Runnable() {
+                      @Override public void run() {
+                          if (!running || transformer == null) return;
+                          try {
+                              ProgressHolder holder = new ProgressHolder();
+                              if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                  JSObject o = new JSObject();
+                                  o.put("pct", holder.progress);
+                                  notifyListeners("progress", o);
+                              }
+                          } catch (Exception ignored) { }
+                          handler.postDelayed(this, 500);
+                      }
+                  }, 500);
+              }
+
+              private void finish(String error) {
+                  handler.removeCallbacksAndMessages(null);
+                  running = false;
+                  transformer = null;
+                  PluginCall c = pending;
+                  pending = null;
+                  if (c == null) return;
+                  if (error == null) {
+                      JSObject r = new JSObject();
+                      r.put("ms", System.currentTimeMillis() - startedAt);
+                      c.resolve(r);
+                  } else {
+                      c.reject(error);
+                  }
+              }
+
+              @PluginMethod
+              public void cancel(PluginCall call) {
+                  if (transformer != null) transformer.cancel();
+                  finish("cancelled");
+                  call.resolve();
+              }
+          }
+          JAVA
+          cat > $P/SaveMediaPlugin.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.content.ContentValues;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.OutputStream;
+
+          @CapacitorPlugin(name = "SaveMedia")
+          public class SaveMediaPlugin extends Plugin {
+              @PluginMethod
+              public void save(PluginCall call) {
+                  String data = call.getString("data");
+                  String name = call.getString("name", "chatra");
+                  String mime = call.getString("mime", "application/octet-stream");
+                  if (data == null) { call.reject("missing_data"); return; }
+                  boolean video = mime.startsWith("video");
+                  try {
+                      byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                      v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                                video ? Environment.DIRECTORY_MOVIES + "/Chat.ra" : Environment.DIRECTORY_PICTURES + "/Chat.ra");
+                          v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                      }
+                      Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                      Uri item = getContext().getContentResolver().insert(collection, v);
+                      if (item == null) { call.reject("insert_failed"); return; }
+                      OutputStream os = getContext().getContentResolver().openOutputStream(item);
+                      if (os == null) { call.reject("open_failed"); return; }
+                      os.write(bytes);
+                      os.close();
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          ContentValues done = new ContentValues();
+                          done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                          getContext().getContentResolver().update(item, done, null, null);
+                      }
+                      JSObject r = new JSObject();
+                      r.put("uri", item.toString());
+                      call.resolve(r);
+                  } catch (Exception e) {
+                      call.reject(String.valueOf(e.getMessage()));
+                  }
+              }
+          }
+          JAVA
+      - name: Write the Android push sources
+        env:
+          CHATRA_KS_PASS: ${{ secrets.CHATRA_KS_PASS }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          cd app
+          M=android/app/src/main/AndroidManifest.xml
+          P=android/app/src/main/java/com/ahmedchat/app
+          cat > $P/ChatraDevice.java <<'JAVA'
+          package com.ahmedchat.app;
+          
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          
+          @CapacitorPlugin(name = "ChatraDevice")
+          public class ChatraDevice extends Plugin {
+              public static String pendingCid = null;
+          
+              private SharedPreferences prefs() {
+                  return getContext().getSharedPreferences("chatra_push", Context.MODE_PRIVATE);
+              }
+          
+              @PluginMethod
+              public void setDevice(PluginCall call) {
+                  String token = call.getString("token", "");
+                  String key = call.getString("key", "");
+                  prefs().edit().putString("token", token).putString("key", key).apply();
+                  JSObject r = new JSObject();
+                  r.put("ok", true);
+                  call.resolve(r);
+              }
+          
+              @PluginMethod
+              public void getDevice(PluginCall call) {
+                  JSObject r = new JSObject();
+                  r.put("token", prefs().getString("token", ""));
+                  r.put("key", prefs().getString("key", ""));
+                  call.resolve(r);
+              }
+          
+              @PluginMethod
+              public void token(PluginCall call) {
+                  final PluginCall c = call;
+                  com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken()
+                      .addOnCompleteListener(new com.google.android.gms.tasks.OnCompleteListener<String>() {
+                          @Override
+                          public void onComplete(com.google.android.gms.tasks.Task<String> t) {
+                              if (!t.isSuccessful() || t.getResult() == null) { c.reject("token failed"); return; }
+                              String v = t.getResult();
+                              prefs().edit().putString("token", v).apply();
+                              JSObject r = new JSObject();
+                              r.put("token", v);
+                              c.resolve(r);
+                          }
+                      });
+              }
+
+              @PluginMethod
+              public void pendingCid(PluginCall call) {
+                  JSObject r = new JSObject();
+                  r.put("cid", pendingCid == null ? "" : pendingCid);
+                  pendingCid = null;
+                  call.resolve(r);
+              }
+          }
+          JAVA
+          cat > $P/ChatraMessagingService.java <<'JAVA'
+          package com.ahmedchat.app;
+          
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Build;
+          import androidx.core.app.NotificationCompat;
+          import androidx.core.app.RemoteInput;
+          import com.google.firebase.messaging.FirebaseMessagingService;
+          import com.google.firebase.messaging.RemoteMessage;
+          import java.util.Map;
+          
+          public class ChatraMessagingService extends FirebaseMessagingService {
+              public static final String CHANNEL = "chatra_msgs";
+              public static final String REPLY_KEY = "reply_text";
+          
+              @Override
+              public void onMessageReceived(RemoteMessage msg) {
+                  Map<String, String> d = msg.getData();
+                  String cid = d.get("cid");
+                  if (cid == null || cid.isEmpty()) return;
+                  String title = d.get("title") != null ? d.get("title") : "Chat.ra";
+                  String body = d.get("body") != null ? d.get("body") : "new message";
+                  int nid = 1000 + Math.abs(cid.hashCode() % 100000);
+          
+                  ensureChannel(this);
+          
+                  Intent open = new Intent(this, MainActivity.class);
+                  open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  open.putExtra("cid", cid);
+                  PendingIntent pi = PendingIntent.getActivity(this, nid, open,
+                      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+          
+                  RemoteInput ri = new RemoteInput.Builder(REPLY_KEY).setLabel("اكتب ردك").build();
+                  Intent riIntent = new Intent(this, ChatraReplyReceiver.class);
+                  riIntent.putExtra("cid", cid);
+                  riIntent.putExtra("nid", nid);
+                  PendingIntent rpi = PendingIntent.getBroadcast(this, nid + 7, riIntent,
+                      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  NotificationCompat.Action reply = new NotificationCompat.Action.Builder(
+                      R.drawable.ic_chatra, "رد", rpi).addRemoteInput(ri).setAllowGeneratedReplies(true).build();
+          
+                  Notification n = new NotificationCompat.Builder(this, CHANNEL)
+                      .setSmallIcon(R.drawable.ic_chatra)
+                      .setContentTitle(title)
+                      .setContentText(body)
+                      .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                      .setAutoCancel(true)
+                      .setPriority(NotificationCompat.PRIORITY_HIGH)
+                      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                      .setDefaults(NotificationCompat.DEFAULT_ALL)
+                      .setContentIntent(pi)
+                      .addAction(reply)
+                      .setGroup("chatra_" + cid)
+                      .build();
+          
+                  NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (nm != null) nm.notify(nid, n);
+              }
+          
+              @Override
+              public void onNewToken(String token) {
+                  super.onNewToken(token);
+                  getSharedPreferences("chatra_push", Context.MODE_PRIVATE).edit().putString("token", token).apply();
+              }
+
+              static void ensureChannel(Context c) {
+                  if (Build.VERSION.SDK_INT < 26) return;
+                  NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (nm == null) return;
+                  if (nm.getNotificationChannel(CHANNEL) != null) return;
+                  NotificationChannel ch = new NotificationChannel(CHANNEL, "Chat.ra messages", NotificationManager.IMPORTANCE_HIGH);
+                  ch.enableVibration(true);
+                  ch.setShowBadge(true);
+                  ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+                  nm.createNotificationChannel(ch);
+              }
+          }
+          JAVA
+          cat > $P/ChatraReplyReceiver.java <<'JAVA'
+          package com.ahmedchat.app;
+          
+          import android.app.NotificationManager;
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Bundle;
+          import androidx.core.app.RemoteInput;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+          
+          public class ChatraReplyReceiver extends BroadcastReceiver {
+              static final String FN = "https://npnlxkvqadupbwmmxstk.supabase.co/functions/v1/reply";
+              static final String PUB = "sb_publishable_utnpAMgE7ZHW9jguH0DKSQ_wnpiCh0m";
+          
+              @Override
+              public void onReceive(Context ctx, Intent intent) {
+                  Bundle res = RemoteInput.getResultsFromIntent(intent);
+                  CharSequence txt = res == null ? null : res.getCharSequence(ChatraMessagingService.REPLY_KEY);
+                  final String body = txt == null ? "" : txt.toString().trim();
+                  final String cid = intent.getStringExtra("cid");
+                  final int nid = intent.getIntExtra("nid", 0);
+                  if (body.isEmpty() || cid == null) return;
+          
+                  SharedPreferences p = ctx.getSharedPreferences("chatra_push", Context.MODE_PRIVATE);
+                  final String token = p.getString("token", "");
+                  final String key = p.getString("key", "");
+                  final Context app = ctx.getApplicationContext();
+          
+                  new Thread(new Runnable() {
+                      public void run() {
+                          try {
+                              HttpURLConnection c = (HttpURLConnection) new URL(FN).openConnection();
+                              c.setRequestMethod("POST");
+                              c.setRequestProperty("Content-Type", "application/json");
+                              c.setRequestProperty("apikey", PUB);
+                              c.setRequestProperty("Authorization", "Bearer " + PUB);
+                              c.setDoOutput(true);
+                              c.setConnectTimeout(15000);
+                              c.setReadTimeout(20000);
+                              String payload = "{\"token\":" + j(token) + ",\"key\":" + j(key) + ",\"cid\":" + j(cid) + ",\"body\":" + j(body) + "}";
+                              OutputStream os = c.getOutputStream();
+                              os.write(payload.getBytes(StandardCharsets.UTF_8));
+                              os.close();
+                              int code = c.getResponseCode();
+                              c.disconnect();
+                              if (code >= 200 && code < 300) {
+                                  NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                                  if (nm != null) nm.cancel(nid);
+                              }
+                          } catch (Exception e) {
+                          }
+                      }
+                  }).start();
+              }
+          
+              static String j(String s) {
+                  StringBuilder b = new StringBuilder("\"");
+                  for (int i = 0; i < s.length(); i++) {
+                      char ch = s.charAt(i);
+                      if (ch == '"') b.append("\\\"");
+                      else if (ch == '\\') b.append("\\\\");
+                      else if (ch == '\n') b.append("\\n");
+                      else if (ch == '\r') b.append("\\r");
+                      else if (ch == '\t') b.append("\\t");
+                      else if (ch < 0x20) b.append(String.format("\\u%04x", (int) ch));
+                      else b.append(ch);
+                  }
+                  return b.append('"').toString();
+              }
+          }
+          JAVA
+          cat > $P/MainActivity.java <<'JAVA'
+          package com.ahmedchat.app;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(BatteryPlugin.class);
+                  registerPlugin(VideoCompressPlugin.class);
+                  registerPlugin(SaveMediaPlugin.class);
+                  registerPlugin(ChatraDevice.class);
+                  super.onCreate(savedInstanceState);
+                  takeCid(getIntent());
+              }
+              @Override
+              public void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  takeCid(intent);
+              }
+              private void takeCid(Intent i) {
+                  if (i == null) return;
+                  String cid = i.getStringExtra("cid");
+                  if (cid != null && !cid.isEmpty()) ChatraDevice.pendingCid = cid;
+              }
+          }
+          JAVA
+          ls $P
+          grep -c RECORD_AUDIO "$M"
+          grep -c POST_NOTIFICATIONS "$M"
+      - name: Icons, manifest checks and release build
+        env:
+          CHATRA_KS_PASS: ${{ secrets.CHATRA_KS_PASS }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          R=app/android/app/src/main/res
+          rm -f $R/drawable-v24/ic_launcher_foreground.xml $R/drawable/ic_launcher_background.xml
+          mkdir -p $R/drawable-nodpi $R/mipmap-anydpi-v26
+          mkdir -p $R/drawable
+          printf '%s' '<?xml version="1.0" encoding="utf-8"?><vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="M12,3C6.9,3 2.8,6.4 2.8,10.6c0,2.4 1.3,4.5 3.4,5.9l-0.9,3.3c-0.1,0.4 0.3,0.7 0.6,0.5l3.9,-2.3c0.7,0.1 1.4,0.2 2.2,0.2c5.1,0 9.2,-3.4 9.2,-7.6S17.1,3 12,3z"/></vector>' > $R/drawable/ic_chatra.xml
+          ls -l $R/drawable/ic_chatra.xml
+          cp 5-apk-fg.png $R/drawable-nodpi/ic_launcher_fg.png
+          printf '<?xml version="1.0" encoding="utf-8"?><resources><color name="ic_launcher_background">#2A7FD6</color></resources>' > $R/values/ic_launcher_background.xml
+          printf '<?xml version="1.0" encoding="utf-8"?><adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@drawable/ic_launcher_fg"/></adaptive-icon>' > $R/mipmap-anydpi-v26/ic_launcher.xml
+          cp $R/mipmap-anydpi-v26/ic_launcher.xml $R/mipmap-anydpi-v26/ic_launcher_round.xml
+          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            n=${d%%:*}; z=${d##*:}
+            mkdir -p $R/mipmap-$n
+            convert 6-apk-legacy.png -resize ${z}x${z} $R/mipmap-$n/ic_launcher.png
+            convert 6-apk-legacy.png -resize ${z}x${z} \( -size ${z}x${z} xc:black -fill white -draw "circle $((z/2)),$((z/2)) $((z/2)),0" \) -alpha off -compose CopyOpacity -composite $R/mipmap-$n/ic_launcher_round.png
+            rm -f $R/mipmap-$n/ic_launcher_foreground.png
+          done
+          ls -R $R | grep -i launcher
+          cd app/android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/android/app/build/outputs/apk/release/app-release.apk chat-ra.apk
+          gh release create "apk-${{ github.run_number }}" chat-ra.apk --repo "${{ github.repository }}" --title "Chat.ra APK ${{ github.run_number }}" --notes "Release APK signed with the persistent Chat.ra key (same signature every build, versionCode ${{ github.run_number }}). Bundles the web app inside (does not need the website). Asks for microphone permission when recording and notification permission on first alert; plus real FCM push notifications that arrive even when the app is fully killed (Firebase project chatra-862e1). Installs as an update over any APK signed with this key - no uninstall needed."
+
+# build 13: keyboard perf, video, back button, background permission
+
+# build 16: in-chat video sending, loading state, custom player, instant preview, message animation
+
+# build 19: divider, status bars, send sound, keyboard, audit fixes
