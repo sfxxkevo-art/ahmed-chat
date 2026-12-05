@@ -142,6 +142,7 @@ jobs:
           import android.os.Handler;
           import android.os.Looper;
           import androidx.media3.common.Effect;
+          import androidx.media3.common.audio.AudioProcessor;
           import androidx.media3.common.MediaItem;
           import androidx.media3.common.MimeTypes;
           import androidx.media3.effect.Presentation;
@@ -184,7 +185,7 @@ jobs:
                       MediaItem mediaItem = MediaItem.fromUri(Uri.parse(input));
                       Effect scale = Presentation.createForHeight(maxHeight);
                       EditedMediaItem item = new EditedMediaItem.Builder(mediaItem)
-                          .setEffects(new Effects(Collections.<Effect>emptyList(), Collections.singletonList(scale)))
+                          .setEffects(new Effects(Collections.<AudioProcessor>emptyList(), Collections.singletonList(scale)))
                           .build();
                       DefaultEncoderFactory encoder = new DefaultEncoderFactory.Builder(getContext())
                           .setRequestedVideoEncoderSettings(new VideoEncoderSettings.Builder().setBitrate(bitrate).build())
