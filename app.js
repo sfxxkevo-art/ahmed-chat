@@ -1431,7 +1431,6 @@ async function openConv(id) {
   joinTyping(id);
   await fetchMsgs();
   $("msg-input").value = drafts[id] || "";
-  $("msg-input").focus();
 }
 $("back").onclick = () => {
   try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch {}
@@ -2099,6 +2098,7 @@ window.addEventListener("online", () => { flushOutbox(); });
 setInterval(flushOutbox, 25000);
 async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
+  sendPop();
   const { error } = await sb.from("messages").insert(row);
   if (error) {
     if (fields.kind === "text") {
@@ -2110,13 +2110,31 @@ async function insertMessage(fields) {
     }
     alert("تعذّر إرسال الرسالة"); return false;
   }
-  sendPop();
   if (current) { delete drafts[current]; saveDrafts(); }
   setReply(null);
   await fetchMsgs(true);
   refreshSummary();
   return true;
 }
+// keep the newest message above the composer when the keyboard shows up
+(function keyboardScroll() {
+  const nearBottom = () => {
+    const box = $("msgs");
+    if (!box) return false;
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 220;
+  };
+  const settle = () => {
+    const box = $("msgs");
+    if (!box || !nearBottom()) return;
+    requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+    setTimeout(() => { box.scrollTop = box.scrollHeight; }, 180);
+  };
+  const inp = $("msg-input");
+  if (inp) inp.addEventListener("focus", () => setTimeout(settle, 220));
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", settle);
+  window.addEventListener("resize", settle);
+  window.addEventListener("orientationchange", () => setTimeout(settle, 350));
+})();
 $("send-btn").addEventListener("pointerdown", (e) => e.preventDefault());   // keep the keyboard open
 $("send-form").onsubmit = async (e) => {
   e.preventDefault();
