@@ -248,13 +248,25 @@ async function showNewRecovery(first) {
 }
 $("forgot").onclick = () => {
   const u = el("input", { placeholder: "اسم المستخدم", autocapitalize: "none" }); u.setAttribute("dir", "ltr");
-  const c = el("input", { placeholder: "كود الاسترجاع (XXXX-XXXX-...)" }); c.setAttribute("dir", "ltr");
+  const c = el("input", { placeholder: "الكود (XXXX-XXXX)" }); c.setAttribute("dir", "ltr");
   const p = el("input", { type: "password", placeholder: "كلمة السر الجديدة (٦ أحرف على الأقل)" }); p.setAttribute("dir", "ltr");
   const err = el("p", { className: "err" });
   const go = el("button", { className: "primary", textContent: "تغيير كلمة السر" });
   go.onclick = async () => {
     err.textContent = ""; go.disabled = true;
     const uname = u.value.trim().toLowerCase().replace(/^@/, "");
+    // 1) a code issued by support (single use, expires)
+    const adm = await sb.rpc("admin_code_reset", { p_uname: uname, p_code: c.value, p_newpass: p.value });
+    if (!adm.error && adm.data === "ok") {
+      const { error: e3 } = await sb.auth.signInWithPassword({ email: uname + DOMAIN, password: p.value });
+      openModal(el("h2", { className: "engrave", textContent: "تم تغيير كلمة السر" }),
+        el("p", { className: "sub", textContent: "تم تعيين كلمة السر الجديدة، وانقطعت الجلسات الثانية على هذا الحساب." + (e3 ? " سجّل الدخول بكلمة السر الجديدة." : "") }),
+        el("div", { className: "sheet" }, el("button", { className: "primary", textContent: "تم", onclick: closeModal })));
+      return;
+    }
+    if (!adm.error && adm.data === "weak") { go.disabled = false; err.textContent = "يجب ألا تقل كلمة السر عن ٦ أحرف"; return; }
+    if (!adm.error && adm.data === "locked") { go.disabled = false; err.textContent = "محاولات كثيرة غلط. انتظر ساعة وجرب."; return; }
+    // 2) the account's own recovery code
     const { data, error } = await sb.rpc("reset_password", { uname, code: c.value, newpass: p.value });
     go.disabled = false;
     if (error) { err.textContent = "حدث خطأ، حاول لاحقًا"; return; }
@@ -268,7 +280,7 @@ $("forgot").onclick = () => {
       el("p", { className: "sub", textContent: (e2 ? "سجّل الدخول بكلمة السر الجديدة. " : "") + "هذا كود الاسترجاع الجديد، احفظه. الكود القديم لم يعد يعمل." }),
       box, el("div", { className: "sheet" }, el("button", { className: "primary", textContent: "حفظته", onclick: closeModal })));
   };
-  openModal(el("h2", { className: "engrave", textContent: "استرجاع الحساب" }), el("p", { className: "sub", textContent: "اكتب اسمك وكود الاسترجاع الذي حصلت عليه عند التسجيل." }), u, c, p, err,
+  openModal(el("h2", { className: "engrave", textContent: "استرجاع الحساب" }), el("p", { className: "sub", textContent: "اكتب اسمك والكود: كود الاسترجاع الذي حصلت عليه عند التسجيل، أو الكود الذي يعطيك إياه الدعم." }), u, c, p, err,
     el("div", { className: "row" }, el("button", { className: "ghost", textContent: "إلغاء", onclick: closeModal }), go));
 };
 
@@ -492,7 +504,31 @@ function renderSettings() {
   pg.append(scard("الأمان", srow("كود الاسترجاع", "تحتاجه إذا نسيت كلمة السر. ولّد كودًا جديدًا واحفظه.", el("button", { textContent: "كود جديد", onclick: () => showNewRecovery(false) }))));
 
   // الأدمن
-  if (me.is_admin) pg.append(scard("الأدمن", srow("أكواد الدعوة", "ولّد أكواد تسجيل جديدة وتابعها", el("button", { className: "primary", textContent: "فتح الأكواد", onclick: showInvites }))));
+  if (me.is_admin) pg.append(scard("الأدمن",
+    srow("أكواد الدعوة", "ولّد أكواد تسجيل جديدة وتابعها", el("button", { className: "primary", textContent: "فتح الأكواد", onclick: showInvites })),
+    srow("إعادة تعيين كلمة السر", "ابحث باسم المستخدم، راجع أجهزته، وأصدر كودًا للدعم", el("button", { className: "primary", textContent: "فتح", onclick: showAdminReset }))));
+
+  // حذف الحساب
+  if (me) {
+    const del = el("button", { className: "danger wide", textContent: "حذف حسابي نهائيًا" });
+    del.onclick = () => {
+      const warn = el("p", { className: "sub", textContent: "سيُحذف حسابك ورسائلك وحالاتك وبلاغاتك نهائيًا. لا يمكن الرجوع بعد هذا." });
+      const inp = el("input", { placeholder: 'اكتب اسم المستخدم للتأكيد' });
+      inp.setAttribute("dir", "ltr");
+      const err = el("p", { className: "err" });
+      const go = el("button", { className: "danger", textContent: "حذف نهائي" });
+      go.onclick = async () => {
+        if (inp.value.trim().toLowerCase().replace(/^@/, "") !== me.username) { err.textContent = "الاسم غير مطابق"; return; }
+        go.disabled = true;
+        const { error } = await sb.rpc("delete_my_account");
+        if (error) { go.disabled = false; err.textContent = "تعذّر حذف الحساب، حاول لاحقًا"; return; }
+        try { await sb.auth.signOut(); } catch {}
+      };
+      openModal(el("h2", { className: "engrave", textContent: "حذف الحساب" }), warn, inp, err,
+        el("div", { className: "row" }, el("button", { textContent: "إلغاء", onclick: closeModal }), go));
+    };
+    pg.append(scard("منطقة الخطر", srow("حذف الحساب", "يحذف حسابك وبياناتك نهائيًا", del)));
+  }
 
   // خروج
   const lo = el("button", { className: "danger wide", textContent: "تسجيل الخروج" });
@@ -866,6 +902,114 @@ async function showReports() {
 $("report-link").onclick = () => showReportEntry();
 
 // ---------- admin: user devices ----------
+// ---------- admin-issued password reset ----------
+function arDevRow(d) {
+  const ua = deviceLabel(d.device);
+  const last = d.last_seen ? "آخر نشاط: " + fmtList(d.last_seen) : "لا نشاط مسجّل";
+  return el("li", {}, el("span", { className: "grow" }, el("b", { textContent: ua }), el("small", { textContent: last })));
+}
+function arStatus(t) {
+  return t === "used" ? "استُخدم" : (t === "expired" ? "انتهى بلا استخدام" : "لم يُستخدم بعد");
+}
+async function showAdminReset() {
+  const q = el("input", { placeholder: "اسم المستخدم", autocapitalize: "none" });
+  q.setAttribute("dir", "ltr");
+  const err = el("p", { className: "err" });
+  const res = el("div", { className: "col" });
+  const log = el("div", { className: "col" });
+  const search = el("button", { className: "primary", textContent: "بحث" });
+
+  const loadLog = async () => {
+    log.replaceChildren();
+    const { data, error } = await sb.rpc("admin_reset_log");
+    if (error) { log.append(el("p", { className: "empty", textContent: "تعذّر تحميل السجل" })); return; }
+    if (!data || !data.length) { log.append(el("p", { className: "empty", textContent: "لا أكواد صادرة بعد" })); return; }
+    const ul = el("ul", { className: "list" });
+    data.forEach((r) => {
+      ul.append(el("li", {}, el("span", { className: "grow" },
+        el("b", { textContent: "@" + (r.target_username || "—") }),
+        el("small", { textContent: fmtList(r.created_at) + " · أصدره @" + (r.admin_username || "—") + " · " + arStatus(r.status) }))));
+    });
+    log.append(ul);
+  };
+
+  const issue = (username) => {
+    const btn = el("button", { className: "primary", textContent: "إصدار كود إعادة تعيين" });
+    btn.onclick = async () => {
+      btn.disabled = true;
+      const { data, error } = await sb.rpc("admin_issue_reset", { p_username: username });
+      btn.disabled = false;
+      if (error || !data) { err.textContent = "تعذّر إصدار الكود"; return; }
+      err.textContent = "";
+      const box = el("div", { className: "code-box", textContent: data.code });
+      box.setAttribute("dir", "ltr");
+      const cp = el("button", { textContent: "نسخ الكود" });
+      cp.onclick = async () => { try { await navigator.clipboard.writeText(data.code); cp.textContent = "تم النسخ"; } catch { cp.textContent = "انسخه يدويًا"; } };
+      openModal(el("h2", { className: "engrave", textContent: "كود إعادة التعيين" }),
+        el("p", { className: "sub", textContent: "أعطِ هذا الكود للشخص عبر واتساب أو مكالمة. يظهر مرة واحدة فقط، يُستخدم مرة واحدة، وينتهي بعد ٢٤ ساعة." }),
+        box,
+        el("p", { className: "sub", textContent: "لما يدخله في «نسيت كلمة السر» بيُطلب منه كلمة سر جديدة، وبتنقطع كل جلساته الثانية على الحساب." }),
+        el("div", { className: "sheet" }, cp, el("button", { className: "primary", textContent: "تم", onclick: () => { closeModal(); loadLog(); } })));
+      loadLog();
+    };
+    return btn;
+  };
+
+  const showAccount = (u) => {
+    res.replaceChildren();
+    const card = el("section", { className: "scard" },
+      el("h3", { textContent: u.display_name || u.username }),
+      el("p", { className: "sub", textContent: "@" + u.username + (u.is_admin ? " · أدمن" : "") + (u.last_sign_in ? " · آخر دخول: " + fmtList(u.last_sign_in) : "") }));
+    const devs = el("ul", { className: "list" });
+    if (!u.devices || !u.devices.length) devs.append(el("p", { className: "empty", textContent: "لا جلسات نشطة" }));
+    else u.devices.forEach((d) => devs.append(arDevRow(d)));
+    if (u.registered && u.registered.length) {
+      u.registered.forEach((r) => {
+        const nm = r.platform === "android" ? "تطبيق Chat.ra على أندرويد" : r.platform;
+        devs.append(el("li", {}, el("span", { className: "grow" }, el("b", { textContent: nm }),
+          el("small", { textContent: "آخر تسجيل للجهاز: " + (r.last_seen ? fmtList(r.last_seen) : "—") }))));
+      });
+    }
+    card.append(el("h3", { textContent: "الأجهزة" }), devs, issue(u.username));
+    res.append(card);
+  };
+
+  const run = async () => {
+    const name = q.value.trim().replace(/^@/, "");
+    err.textContent = "";
+    res.replaceChildren();
+    if (!name) { err.textContent = "اكتب اسم المستخدم"; return; }
+    search.disabled = true;
+    const { data, error } = await sb.rpc("admin_user_lookup", { p_q: name });
+    search.disabled = false;
+    if (error || !data) { err.textContent = "تعذّر البحث"; return; }
+    if (!data.found) {
+      err.textContent = "لا يوجد حساب بهذا الاسم";
+      if (data.suggestions && data.suggestions.length) {
+        const ul = el("ul", { className: "list" });
+        data.suggestions.forEach((s) => {
+          const b = el("button", { textContent: "@" + s.username + (s.display_name ? " · " + s.display_name : "") });
+          b.onclick = () => { q.value = s.username; run(); };
+          ul.append(el("li", {}, b));
+        });
+        res.append(ul);
+      }
+      return;
+    }
+    showAccount(data);
+  };
+  search.onclick = run;
+  q.onkeydown = (e) => { if (e.key === "Enter") run(); };
+
+  openModal(el("h2", { className: "engrave", textContent: "إعادة تعيين كلمة السر" }),
+    el("p", { className: "sub", textContent: "ابحث باسم المستخدم، تحقق من أجهزته مع الشخص نفسه، وبعدها أصدر كودًا." }),
+    el("div", { className: "row" }, q, search),
+    err, res,
+    el("h3", { textContent: "سجل الأكواد" }), log,
+    el("div", { className: "sheet" }, el("button", { textContent: "إغلاق", onclick: closeModal })));
+  loadLog();
+}
+
 function deviceLabel(ua) {
   if (!ua) return "جهاز غير معروف";
   const os = /android/i.test(ua) ? "أندرويد" : (/iphone|ipad/i.test(ua) ? "آيفون" : (/windows/i.test(ua) ? "ويندوز" : (/mac os x|macintosh/i.test(ua) ? "ماك" : (/linux/i.test(ua) ? "لينكس" : "نظام غير معروف"))));
@@ -962,9 +1106,17 @@ async function refreshProfiles() {
 const unreadOf = (c) => (c.id === current ? 0 : (summary[c.id]?.unread || 0));
 const mentionsOf = (c) => (c.id === current ? 0 : (summary[c.id]?.mentions || 0));
 const isConvHidden = (c) => { const h = prefs[c.id]?.hidden_at; if (!h) return false; const la = summary[c.id]?.last_at; return !la || !(new Date(la).getTime() > new Date(h).getTime()); };
+function syncAppBadge(total) {
+  try {
+    const B = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Badge;
+    if (!B) return;
+    if (total > 0) B.set({ count: total }); else B.clear();
+  } catch {}
+}
 function updateTitleBadge() {
   const n = convs.reduce((a, c) => a + ((prefs[c.id]?.muted || isConvHidden(c)) ? 0 : unreadOf(c)), 0);
   document.title = (n ? `(${n}) ` : "") + "Chat.ra";
+  if (typeof syncAppBadge === "function") syncAppBadge(n);
 }
 function listSnippet(s) {
   if (!s || !s.last_id) return "";
@@ -1002,7 +1154,10 @@ let convSig = "";
 function renderConvs() {
   const ul = $("chat-list");
   if (typeof paintStatusStrip === "function") paintStatusStrip();
-  if (typeof myTicket !== "undefined" && myTicket && typeof ticketRow === "function") ul.dataset.ticket = "1";
+  const hasTk = typeof myTicket !== "undefined" && myTicket && typeof ticketRow === "function";
+  if (hasTk) ul.dataset.ticket = "1";
+  const tkTime = hasTk ? new Date(myTicket.lastAt || myTicket.created_at || 0).getTime() : 0;
+  let tkPlaced = !hasTk;
   const vis = convs.filter(convVisible);
   const sig = JSON.stringify([chipFilter, current, vis.map((c) => { const s = summary[c.id] || {}; const pr = prefs[c.id] || {}; return [c.id, c.title, c.other && c.other.avatar_path, c.avatar_path, s.last_id, s.last_at, s.last_kind, s.last_deleted, s.last_sender, unreadOf(c), mentionsOf(c), pr.pinned, pr.muted, c.kind !== "group" && isOnline(c.other) ? 1 : 0]; })]);
   if (sig === convSig && ul.children.length === vis.length) { updateTitleBadge(); return; }
@@ -1010,8 +1165,11 @@ function renderConvs() {
   const sc = ul.closest("section") || ul.parentElement;
   const st = sc ? sc.scrollTop : 0;
   ul.replaceChildren();
-  if (typeof myTicket !== "undefined" && myTicket && typeof ticketRow === "function") ul.append(ticketRow());
   vis.forEach((c) => {
+    if (!tkPlaced) {
+      const cTime = new Date((summary[c.id] && summary[c.id].last_at) || 0).getTime();
+      if (!(cTime > tkTime)) { ul.append(ticketRow()); tkPlaced = true; }
+    }
     const u = unreadOf(c);
     const s = summary[c.id];
     const pr = prefs[c.id] || {};
@@ -1035,6 +1193,7 @@ function renderConvs() {
     li.onclick = () => openConv(c.id);
     ul.append(li);
   });
+  if (!tkPlaced) ul.append(ticketRow());
   const emp = $("chats-empty");
   emp.classList.toggle("hidden", vis.length > 0);
   if (sc) sc.scrollTop = st;
@@ -2125,6 +2284,8 @@ async function registerPush() {
   const AP = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App;
   if (!AP || !AP.addListener) return;
   AP.addListener("backButton", () => {
+    const sv = document.querySelector(".sv-overlay");
+    if (sv) { sv.remove(); return; }
     const lb = $("lightbox");
     if (lb && !lb.classList.contains("hidden")) { lb.classList.add("hidden"); return; }
     if (!$("modal").classList.contains("hidden")) { closeModal(); return; }
@@ -2756,8 +2917,8 @@ function openStatusViewer(groups, start) {
   const bars = el("div", { className: "sv-bars" });
   const head = el("div", { className: "sv-head" });
   const body = el("div", { className: "sv-body" });
-  const close = el("button", { className: "sv-close", type: "button" });
-  close.innerHTML = ICONS.x;
+  const close = el("button", { className: "sv-close", type: "button", title: "رجوع" });
+  close.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>';
   close.onclick = () => ov.remove();
   head.append(el("span", { className: "sv-av" }), el("span", { className: "sv-who" }), close);
   const del = el("button", { className: "sv-del", type: "button", textContent: "حذف الحالة" });
@@ -2776,6 +2937,7 @@ function openStatusViewer(groups, start) {
     bars.replaceChildren();
     g.items.forEach((_, i) => {
       const b = el("i", { className: "sv-bar" + (i < si ? " done" : i === si ? " on" : "") });
+      if (i === si) b.style.setProperty("--dur", (item.kind === "text" ? 6000 : 15000) + "ms");
       bars.append(b);
     });
     body.replaceChildren();
@@ -2783,13 +2945,13 @@ function openStatusViewer(groups, start) {
       body.append(el("div", { className: "sv-text", textContent: item.body }));
     } else if (item.kind === "image") {
       const img = el("img", { className: "sv-img", alt: "حالة" });
-      signedUrl(item.media_path, "media").then((u) => { if (u) img.src = u; });
+      signedUrl(item.media_path, "statuses").then((u) => { if (u) img.src = u; });
       body.append(img);
       if (item.body) body.append(el("div", { className: "sv-cap", textContent: item.body }));
     } else {
       const v = el("video", { className: "sv-vid", playsinline: true, autoplay: true, muted: false });
       v.setAttribute("playsinline", "");
-      signedUrl(item.media_path, "media").then((u) => { if (u) { v.src = u; v.play().catch(() => {}); } });
+      signedUrl(item.media_path, "statuses").then((u) => { if (u) { v.src = u; v.play().catch(() => {}); } });
       body.append(v);
       if (item.body) body.append(el("div", { className: "sv-cap", textContent: item.body }));
     }
@@ -2843,7 +3005,7 @@ function statusComposer() {
         if (kind === "image") { try { blob = await compressImage(f); } catch { blob = f; } }
         const ext = kind === "video" ? "vid" : "jpg";
         const path = `${me.id}/st-${Date.now()}.${ext}`;
-        const up = await sb.storage.from("media").upload(path, new Blob([blob], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
+        const up = await sb.storage.from("statuses").upload(path, new Blob([blob], { type: "application/octet-stream" }), { contentType: "application/octet-stream", upsert: true });
         if (up.error) { err.textContent = "تعذّر رفع الوسائط"; return; }
         const { error } = await sb.from("statuses").insert({ user_id: me.id, kind, body: ta.value.trim(), media_path: path, expires_at: new Date(Date.now() + STATUS_TTL_MS).toISOString() });
         if (error) { err.textContent = "تعذّر نشر الحالة"; return; }
@@ -2906,7 +3068,8 @@ function ticketRow() {
 async function refreshTicket() {
   if (!me) return;
   const { data } = await ticketFetch();
-  if (data && data.ticket) {
+  const expired = data && data.ticket && data.ticket.expires_at && new Date(data.ticket.expires_at).getTime() < Date.now();
+  if (data && data.ticket && !expired) {
     const msgs = data.messages || [];
     const last = msgs[msgs.length - 1];
     myTicket = { ...data.ticket, lastBody: last ? last.body : "", lastAt: last ? last.created_at : data.ticket.created_at, count: msgs.length };
@@ -2953,7 +3116,7 @@ async function openTicketView(ticketId) {
     }
     if (data && data.ticket) {
       const exp = data.ticket.expires_at;
-      err.textContent = exp ? "تُحذف التذكرة تلقائيًا بعد انتهاء المدة إن لم يصلك رد منك." : "";
+      err.textContent = exp ? "تُحذف التذكرة تلقائيًا بعد انتهاء المدة إن لم يصلنا رد منك." : "";
     }
   };
   send.onclick = async () => {
