@@ -231,6 +231,7 @@ function tone(freq, dur, vol, type, delay) {
   } catch {}
 }
 function blip() { tone(740, 0.15, 0.06); }                                    // incoming message while in the chat
+let sentSoundPending = 0;   // armed on send, played when my bubble actually lands in the list
 function sendPop() { tone(520, 0.09, 0.05); tone(780, 0.12, 0.05, "sine", 0.07); }   // my message sent
 let lastTypingTick = 0;
 function typingTick() { const n = Date.now(); if (n - lastTypingTick < 2500) return; lastTypingTick = n; tone(1150, 0.05, 0.018, "triangle"); }
@@ -1892,6 +1893,7 @@ async function addMsg(m, restoring) {
   els.set(m.id, bubble);
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   box.append(bubble);
+  if (sentSoundPending > 0 && m.sender_id === me.id) { sentSoundPending--; sendPop(); }
   if (near || m.sender_id === me.id) box.scrollTop = box.scrollHeight;
   updateTicks();
 }
@@ -2098,9 +2100,10 @@ window.addEventListener("online", () => { flushOutbox(); });
 setInterval(flushOutbox, 25000);
 async function insertMessage(fields) {
   const row = { conversation_id: current, sender_id: me.id, reply_to: replyTo ? replyTo.id : null, ...fields };
-  sendPop();
+  sentSoundPending++;
   const { error } = await sb.from("messages").insert(row);
   if (error) {
+    sentSoundPending = Math.max(0, sentSoundPending - 1);
     if (fields.kind === "text") {
       const o = outbox();
       o.push({ cid: row.conversation_id, body: fields.body, mentions: fields.mentions || null, t: Date.now() });
@@ -2547,14 +2550,15 @@ async function sendVideo(file) {
     const path = mediaPath("vid");
     const up = await sb.storage.from("media").upload(path, new Blob([blob], { type: "application/octet-stream" }), { contentType: "application/octet-stream" });
     if (up.error) { pend.remove(); URL.revokeObjectURL(url); toast("تعذّر رفع الفيديو"); return; }
+    sentSoundPending++;
     const { error } = await sb.from("messages").insert({
       conversation_id: cid, sender_id: me.id, reply_to: rt, kind: "file", media_path: path,
       body: `${name} · ${fmtSize(blob.size)}${note ? " · " + note : ""}`,
     });
     pend.remove();
     URL.revokeObjectURL(url);
-    if (error) { await sb.storage.from("media").remove([path]); toast("تعذّر إرسال الفيديو"); return; }
-    sendPop();
+    if (error) { sentSoundPending = Math.max(0, sentSoundPending - 1); await sb.storage.from("media").remove([path]); toast("تعذّر إرسال الفيديو"); return; }
+    if (current === cid) await fetchMsgs(true); else sentSoundPending = Math.max(0, sentSoundPending - 1);
     if (current === cid) { setReply(null); await fetchMsgs(true); }
     refreshSummary();
   })();
@@ -2589,11 +2593,12 @@ $("img-file").onchange = async (e) => {
     const path = mediaPath("jpg");
     const up = await sb.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
     if (up.error) { err.textContent = "تعذّر رفع الصورة"; send.disabled = false; return; }
+    sentSoundPending++;
     const { error } = await sb.from("messages").insert({
       conversation_id: cid, sender_id: me.id, reply_to: rt, kind: "image", media_path: path, body: cap.value.trim(),
     });
-    if (error) { await sb.storage.from("media").remove([path]); err.textContent = "تعذّر إرسال الصورة"; send.disabled = false; return; }
-    sendPop();
+    if (error) { sentSoundPending = Math.max(0, sentSoundPending - 1); await sb.storage.from("media").remove([path]); err.textContent = "تعذّر إرسال الصورة"; send.disabled = false; return; }
+    if (current !== cid) sentSoundPending = Math.max(0, sentSoundPending - 1);
     if (current === cid) { setReply(null); await fetchMsgs(true); }
     refreshSummary();
     URL.revokeObjectURL(url); closeModal();
