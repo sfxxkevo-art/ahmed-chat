@@ -497,16 +497,40 @@ body.kb::before{display:none}
 .vbars i{transition:none;opacity:.4}
 .vbars i.p{opacity:1}
 /* video */
-.vwrap{position:relative;max-width:260px;width:100%;border-radius:14px;overflow:hidden;background:#05070d;box-shadow:0 6px 18px rgba(6,14,38,.3)}
+.vwrap{position:relative;max-width:280px;width:100%;border-radius:16px;overflow:hidden;background:#05070d;box-shadow:0 8px 22px rgba(6,14,38,.34)}
 .pvid{display:block;width:100%;max-height:340px}
 .vbig{position:absolute;inset:0;margin:auto;width:58px;height:58px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(16,24,48,.55);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:opacity .15s ease;padding:0}
 .vbig svg{width:26px;height:26px;margin-inline-start:2px}
 .vwrap.playing .vbig{opacity:0;pointer-events:none}
 .pvid{cursor:pointer}
 .vwrap::after{content:"";position:absolute;left:0;right:0;bottom:0;height:36px;background:linear-gradient(transparent,rgba(0,0,0,.5));pointer-events:none}
-.vprog{position:absolute;left:10px;right:10px;bottom:8px;height:14px;display:flex;align-items:center;cursor:pointer;z-index:2}
-.vprog::before{content:"";position:absolute;left:0;right:0;height:4px;border-radius:3px;background:rgba(255,255,255,.4)}
-.vfill{position:absolute;inset-inline-start:0;height:4px;border-radius:3px;background:#fff;width:0%}
+.vbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:7px;padding:6px 8px 7px;background:linear-gradient(transparent,rgba(0,0,0,.66));z-index:3;direction:ltr}
+.vbtn{width:27px;height:27px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;display:flex;align-items:center;justify-content:center;padding:0;flex:0 0 auto}
+.vbtn svg{width:15px;height:15px}
+.vtrack{position:relative;flex:1;height:16px;display:flex;align-items:center;cursor:pointer;touch-action:none}
+.vtrack::before{content:"";position:absolute;left:0;right:0;height:3.5px;border-radius:3px;background:rgba(255,255,255,.34)}
+.vfill{position:absolute;left:0;height:3.5px;border-radius:3px;background:#fff;width:0%;pointer-events:none}
+.vtime{font-size:11px;color:#fff;opacity:.92;font-variant-numeric:tabular-nums;flex:0 0 auto;letter-spacing:.2px}
+.vload{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;background:rgba(5,7,13,.55);color:#fff;font-size:12.5px}
+.vwrap.ready .vload{display:none}
+.vring{width:26px;height:26px;border-radius:50%;border:2.5px solid rgba(255,255,255,.26);border-top-color:#fff;animation:spin .85s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 /* voice preview capsule wins over the shared glass rule by order */
 #voice-prev{margin:8px 12px 12px;padding:6px 10px;border-radius:32px;box-shadow:0 8px 26px rgba(0,0,0,.22)}
+
+/* pending media send, inside the conversation */
+.m.pending{position:relative;flex:0 0 auto;padding:6px 6px 8px;width:226px;max-width:80%;background:rgba(63,120,255,.14);border:1px dashed rgba(63,120,255,.5);overflow:hidden;white-space:normal}
+.m.pending .pvid{width:214px;max-width:100%;height:auto;border-radius:11px;display:block;background:#05070d}
+.m.pending .pic{width:214px;max-width:100%;max-height:214px;object-fit:cover;border-radius:11px;display:block}
+.m.pending .pstat{display:flex;align-items:center;gap:7px;font-size:12.5px;line-height:1.45;margin:8px 4px 0;opacity:.9}
+.m.pending .pspin{width:13px;height:13px;border-radius:50%;border:2px solid rgba(120,140,180,.35);border-top-color:currentColor;animation:spin .8s linear infinite;flex:0 0 auto}
+.m.pending .pbar{height:4px;border-radius:3px;background:rgba(120,140,180,.28);margin:7px 4px 0;overflow:hidden;display:none}
+.m.pending .pfill{display:block;height:100%;width:0;background:currentColor;transition:width .25s ease}
+.m.pending.indet .pbar{display:block}
+.m.pending .pcancel{position:absolute;top:11px;inset-inline-end:11px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(10,16,34,.55);color:#fff;display:flex;align-items:center;justify-content:center;padding:0}
+.m.pending .pcancel svg{width:13px;height:13px}
+/* message entrance: keep it alive even while the keyboard class is on */
+@keyframes msgIn7{from{transform:translate3d(0,22px,0) scale(.955);opacity:0}to{transform:none;opacity:1}}
+.m{animation:msgIn7 .3s var(--spring)}
+body.kb .m{animation:msgIn7 .3s var(--spring)!important}
