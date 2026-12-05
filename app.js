@@ -1649,7 +1649,7 @@ function grpAvatarNode(c, cls = "") {
   return node;
 }
 const fmtSecs = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-const segLabel = (g) => fmtSecs(Math.max(0, Math.round(g.start / 1000))) + " - " + fmtSecs(Math.max(0, Math.round(g.end / 1000)));
+const segLabel = (g) => "\u2066" + fmtSecs(Math.max(0, Math.round(g.start / 1000))) + " - " + fmtSecs(Math.max(0, Math.round(g.end / 1000))) + "\u2069";   // isolate so the range never flips in RTL
 let segPlayer = null;
 async function playSegment(ref, seg, q) {
   const u = await signedUrl(ref.media_path, "media");
